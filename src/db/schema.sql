@@ -155,17 +155,55 @@ CREATE TABLE IF NOT EXISTS public.docente_aportes (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     docente_id UUID NOT NULL REFERENCES public.docentes(id) ON DELETE CASCADE,
     categoria TEXT NOT NULL
-        CHECK (categoria IN ('Investigación', 'Innovación', 'Internacionalización', 'Vida Académica', 'Vida Universitaria')),
-    titulo_aporte TEXT NOT NULL,
+        CHECK (categoria IN (
+            'Investigación',
+            'Innovación',
+            'Internacionalización',
+            'Proyección Social',
+            'Inclusión',
+            'Vida Académica',
+            'Vida Universitaria'
+        )),
+    subcategoria TEXT,
+    titulo_aporte TEXT DEFAULT '',
     descripcion TEXT,
     periodo_academico TEXT NOT NULL,
+    fecha_realizacion DATE,
+    beneficiarios INT CHECK (beneficiarios IS NULL OR beneficiarios >= 0),
+    otros_docentes_colaboradores TEXT,
     soporte_url TEXT,
+    tipo_soporte TEXT DEFAULT 'drive',
     fecha_registro TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Migración idempotente para bases existentes de docente_aportes
+ALTER TABLE public.docente_aportes ADD COLUMN IF NOT EXISTS subcategoria TEXT;
+ALTER TABLE public.docente_aportes ADD COLUMN IF NOT EXISTS fecha_realizacion DATE;
+ALTER TABLE public.docente_aportes ADD COLUMN IF NOT EXISTS beneficiarios INT;
+ALTER TABLE public.docente_aportes ADD COLUMN IF NOT EXISTS otros_docentes_colaboradores TEXT;
+ALTER TABLE public.docente_aportes ADD COLUMN IF NOT EXISTS tipo_soporte TEXT DEFAULT 'drive';
+ALTER TABLE public.docente_aportes ALTER COLUMN titulo_aporte DROP NOT NULL;
+ALTER TABLE public.docente_aportes ALTER COLUMN titulo_aporte SET DEFAULT '';
+ALTER TABLE public.docente_aportes DROP CONSTRAINT IF EXISTS docente_aportes_categoria_check;
+ALTER TABLE public.docente_aportes ADD CONSTRAINT docente_aportes_categoria_check
+    CHECK (categoria IN (
+        'Investigación',
+        'Innovación',
+        'Internacionalización',
+        'Proyección Social',
+        'Inclusión',
+        'Vida Académica',
+        'Vida Universitaria'
+    ));
+ALTER TABLE public.docente_aportes DROP CONSTRAINT IF EXISTS docente_aportes_beneficiarios_check;
+ALTER TABLE public.docente_aportes ADD CONSTRAINT docente_aportes_beneficiarios_check
+    CHECK (beneficiarios IS NULL OR beneficiarios >= 0);
+
 CREATE INDEX IF NOT EXISTS idx_docente_aportes_docente_id ON public.docente_aportes (docente_id);
 CREATE INDEX IF NOT EXISTS idx_docente_aportes_categoria ON public.docente_aportes (categoria);
+CREATE INDEX IF NOT EXISTS idx_docente_aportes_subcategoria ON public.docente_aportes (subcategoria);
 CREATE INDEX IF NOT EXISTS idx_docente_aportes_periodo ON public.docente_aportes (periodo_academico);
+CREATE INDEX IF NOT EXISTS idx_docente_aportes_fecha_realizacion ON public.docente_aportes (fecha_realizacion);
 
 
 -- =============================================================================
@@ -300,6 +338,22 @@ CREATE INDEX IF NOT EXISTS idx_creditos_ecisa_snies ON public.proyeccion_credito
 CREATE INDEX IF NOT EXISTS idx_creditos_ecisa_programa ON public.proyeccion_creditos_ecisa (pro_descripcion);
 CREATE INDEX IF NOT EXISTS idx_creditos_ecisa_cead ON public.proyeccion_creditos_ecisa (nombrecead);
 CREATE INDEX IF NOT EXISTS idx_creditos_ecisa_prog_cead ON public.proyeccion_creditos_ecisa (pro_descripcion, nombrecead);
+
+-- =============================================================================
+-- MÓDULO 5: CONFIGURACIÓN Y ANÁLISIS DEL CHAT ECISA (ACTUALIZABLE POR ADMIN)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS public.chat_ecisa_config (
+    clave TEXT PRIMARY KEY,
+    instrucciones_sistema TEXT,
+    notas_contexto TEXT,
+    analisis_publicado TEXT,
+    modelo_ia TEXT DEFAULT 'gemini-2.5-flash',
+    umbral_critico NUMERIC(6, 2) DEFAULT 80.0,
+    umbral_meta NUMERIC(6, 2) DEFAULT 100.0,
+    actualizado_por TEXT DEFAULT 'admin',
+    fecha_actualizacion TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 -- =============================================================================
 -- PERMISOS PARA ROLES DE API DE SUPABASE (anon, authenticated, service_role)

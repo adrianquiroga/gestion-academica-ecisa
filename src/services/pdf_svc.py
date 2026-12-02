@@ -317,8 +317,13 @@ def generar_pdf_ficha_docente(
     else:
         for idx, ap in enumerate(aportes, start=1):
             cat = _texto_latin1(ap.get("categoria", "-"))
-            tit = _texto_latin1(ap.get("titulo_aporte", "-"))
+            sub = _texto_latin1(ap.get("subcategoria") or "-")
+            tit_raw = str(ap.get("titulo_aporte") or "").strip()
+            tit = _texto_latin1(tit_raw if tit_raw else (ap.get("subcategoria") or "Sin titulo"))
             per = _texto_latin1(ap.get("periodo_academico", "-"))
+            f_real = _texto_latin1(str(ap.get("fecha_realizacion") or "-")[:10])
+            ben = ap.get("beneficiarios") if ap.get("beneficiarios") is not None else 0
+            colabs = _texto_latin1(ap.get("otros_docentes_colaboradores") or "")
             desc = _texto_latin1(ap.get("descripcion") or "Sin descripcion adicional.")
             url_ap = ap.get("soporte_url")
 
@@ -326,19 +331,29 @@ def generar_pdf_ficha_docente(
             pdf.cell(
                 0,
                 5.5,
-                _texto_latin1(f"{idx}. [{cat} | Periodo {per}] {tit}"),
+                _texto_latin1(f"{idx}. [{cat} - {sub} | Periodo {per}] {tit}"),
                 new_x="LMARGIN",
                 new_y="NEXT",
             )
             pdf.set_font("Helvetica", "", 8)
+            pdf.cell(
+                0,
+                4.8,
+                _texto_latin1(f"   Fecha realizacion: {f_real} | Beneficiarios: {ben}"),
+                new_x="LMARGIN",
+                new_y="NEXT",
+            )
+            if colabs and colabs != "-":
+                pdf.multi_cell(0, 4.8, _texto_latin1(f"   Otros docentes colaboradores: {colabs}"), new_x="LMARGIN", new_y="NEXT")
             pdf.multi_cell(0, 5, _texto_latin1(f"   Descripcion: {desc}"), new_x="LMARGIN", new_y="NEXT")
             if url_ap:
                 pdf.set_font("Helvetica", "I", 8)
                 pdf.set_text_color(0, 75, 135)
+                etq_sop = "Soporte Drive" if "drive.google.com" in str(url_ap).lower() else "Enlace soporte"
                 pdf.cell(
                     0,
                     5,
-                    _texto_latin1(f"   Soporte Drive: {url_ap}"),
+                    _texto_latin1(f"   {etq_sop}: {url_ap}"),
                     new_x="LMARGIN",
                     new_y="NEXT",
                     link=str(url_ap),
@@ -653,10 +668,14 @@ def generar_pdf_informe_matriculas(
     return buffer.getvalue()
 
 
-def generar_pdf_informe_creditos_ecisa(resumen: Dict[str, Any]) -> bytes:
+def generar_pdf_informe_creditos_ecisa(
+    resumen: Dict[str, Any],
+    analisis_oficial: str = "",
+) -> bytes:
     """
     Genera en memoria (`bytes`) el Informe Ejecutivo de Créditos Proyectados (`proy_zon`)
-    vs Realizados (`creditos`) en 2026 por Programa (`pro_descripcion`) y Centro (`nombrecead`).
+    vs Realizados (`creditos`) en 2026 por Programa (`pro_descripcion`) y Centro (`nombrecead`),
+    incluyendo opcionalmente el Análisis Oficial fijado desde el Chat Analítico ECISA.
     """
     pdf = ReporteAcademicoPDF(
         titulo_reporte="INFORME COMPARATIVO: CREDITOS PROYECTADOS VS REALIZADOS 2026 (ECISA)",
@@ -746,6 +765,14 @@ def generar_pdf_informe_creditos_ecisa(resumen: Dict[str, Any]) -> bytes:
             pdf.cell(24, 6, cred, border=1, align="R")
             pdf.cell(24, 6, d_val, border=1, align="R")
             pdf.cell(22, 6, c_pct, border=1, align="C", new_x="LMARGIN", new_y="NEXT")
+
+    if analisis_oficial and str(analisis_oficial).strip():
+        pdf.ln(4)
+        pdf.seccion_titulo("4. Analisis Ejecutivo Oficial (Chat Analitico ECISA)")
+        pdf.set_text_color(30, 41, 59)
+        pdf.set_font("Helvetica", "", 8.5)
+        limpio = str(analisis_oficial).replace("**", "").replace("### ", "").replace("## ", "").replace("`", "")
+        pdf.multi_cell(0, 5, _texto_latin1(limpio), new_x="LMARGIN", new_y="NEXT")
 
     buffer = BytesIO()
     pdf.output(buffer)
@@ -929,3 +956,599 @@ def generar_pdf_informe_homologaciones(
 
 
 
+
+
+def generar_pdf_tablero_aportes(
+    df_aportes: Any,
+    df_resumen_docentes: Any,
+    total_planta: int = 0,
+    subtitulo_filtros: str = "",
+) -> bytes:
+    """
+    Genera en memoria (`bytes`) el Reporte Gerencial del Tablero de Control de Aportes por Docente.
+    """
+    pdf = ReporteAcademicoPDF(
+        titulo_reporte="TABLERO DE CONTROL - APORTES ACADEMICOS POR DOCENTE (ECISA)",
+        subtitulo_reporte=subtitulo_filtros or "Consolidado por Categoria, Subcategoria, Beneficiarios y Participacion Docente",
+    )
+    pdf.alias_nb_pages()
+    pdf.add_page()
+
+    total_aportes = int(len(df_aportes)) if df_aportes is not None and not df_aportes.empty else 0
+    total_ben = int(df_aportes["beneficiarios"].sum()) if total_aportes > 0 and "beneficiarios" in df_aportes.columns else 0
+    con_sop = int(df_aportes["tiene_soporte"].sum()) if total_aportes > 0 and "tiene_soporte" in df_aportes.columns else 0
+    pct_sop = (con_sop / total_aportes * 100.0) if total_aportes > 0 else 0.0
+    doc_con_apo = (
+        int(df_resumen_docentes["tiene_aportes"].sum())
+        if df_resumen_docentes is not None and not df_resumen_docentes.empty and "tiene_aportes" in df_resumen_docentes.columns
+        else 0
+    )
+    pct_part = (doc_con_apo / total_planta * 100.0) if total_planta > 0 else 0.0
+
+    # 1. KPIs
+    pdf.seccion_titulo("1. Indicadores Generales del Tablero de Aportes")
+    pdf.set_text_color(30, 41, 59)
+    kpis = [
+        ("Total Aportes Unicos Registrados:", str(total_aportes)),
+        ("Docentes con Aportes / Planta Evaluada:", f"{doc_con_apo} / {total_planta} ({pct_part:.1f}%)"),
+        ("Total Beneficiarios Impactados:", f"{total_ben:,}".replace(",", ".")),
+        ("Aportes con Evidencia / Soporte Valido:", f"{con_sop} ({pct_sop:.1f}%)"),
+    ]
+    for k, v in kpis:
+        pdf.set_font("Helvetica", "B", 9)
+        pdf.cell(90, 6, _texto_latin1(k))
+        pdf.set_font("Helvetica", "", 9)
+        pdf.cell(0, 6, _texto_latin1(v), new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(3)
+
+    # 2. Distribución por Categoría
+    if total_aportes > 0 and "categoria" in df_aportes.columns:
+        pdf.seccion_titulo("2. Distribucion de Aportes y Beneficiarios por Categoria")
+        grp_cat = (
+            df_aportes.groupby("categoria", as_index=False)
+            .agg(aportes=("id", "count"), beneficiarios=("beneficiarios", "sum"))
+            .sort_values(by="aportes", ascending=False)
+        )
+        pdf.set_fill_color(0, 75, 135)
+        pdf.set_text_color(255, 255, 255)
+        pdf.set_font("Helvetica", "B", 8)
+        pdf.cell(90, 6.5, _texto_latin1("Categoria del Aporte"), border=1, fill=True)
+        pdf.cell(35, 6.5, _texto_latin1("Aportes"), border=1, align="C", fill=True)
+        pdf.cell(35, 6.5, _texto_latin1("Participacion"), border=1, align="C", fill=True)
+        pdf.cell(30, 6.5, _texto_latin1("Beneficiarios"), border=1, align="R", new_x="LMARGIN", new_y="NEXT", fill=True)
+
+        pdf.set_text_color(30, 41, 59)
+        pdf.set_font("Helvetica", "", 8)
+        for _, r in grp_cat.iterrows():
+            cnt = int(r["aportes"])
+            pct = (cnt / total_aportes * 100.0) if total_aportes else 0.0
+            pdf.cell(90, 6, _texto_latin1(r["categoria"])[:45], border=1)
+            pdf.cell(35, 6, str(cnt), border=1, align="C")
+            pdf.cell(35, 6, f"{pct:.1f}%", border=1, align="C")
+            pdf.cell(30, 6, f"{int(r['beneficiarios']):,}".replace(",", "."), border=1, align="R", new_x="LMARGIN", new_y="NEXT")
+        pdf.ln(4)
+
+    # 3. Resumen por Docente (solo quienes tienen al menos 1 participación, máx 80 filas)
+    if df_resumen_docentes is not None and not df_resumen_docentes.empty:
+        df_act = df_resumen_docentes[df_resumen_docentes["total_participaciones"] > 0]
+        pdf.seccion_titulo(f"3. Consolidado de Aportes por Docente ({len(df_act)} docentes con participacion)")
+        if df_act.empty:
+            pdf.set_font("Helvetica", "I", 8.5)
+            pdf.cell(0, 6, _texto_latin1("No se registran docentes con aportes bajo los filtros seleccionados."), new_x="LMARGIN", new_y="NEXT")
+        else:
+            pdf.set_fill_color(0, 75, 135)
+            pdf.set_text_color(255, 255, 255)
+            pdf.set_font("Helvetica", "B", 7.5)
+            pdf.cell(56, 6.5, _texto_latin1("Docente"), border=1, fill=True)
+            pdf.cell(38, 6.5, _texto_latin1("Centro"), border=1, fill=True)
+            pdf.cell(16, 6.5, _texto_latin1("Titular"), border=1, align="C", fill=True)
+            pdf.cell(16, 6.5, _texto_latin1("Colab."), border=1, align="C", fill=True)
+            pdf.cell(16, 6.5, _texto_latin1("Total"), border=1, align="C", fill=True)
+            pdf.cell(20, 6.5, _texto_latin1("Benefic."), border=1, align="R", fill=True)
+            pdf.cell(28, 6.5, _texto_latin1("Categorias"), border=1, new_x="LMARGIN", new_y="NEXT", fill=True)
+
+            pdf.set_text_color(30, 41, 59)
+            pdf.set_font("Helvetica", "", 7)
+            for _, r in df_act.head(80).iterrows():
+                pdf.cell(56, 5.8, _texto_latin1(r["nombre_completo"])[:32], border=1)
+                pdf.cell(38, 5.8, _texto_latin1(r["centro"])[:21], border=1)
+                pdf.cell(16, 5.8, str(int(r["aportes_titular"])), border=1, align="C")
+                pdf.cell(16, 5.8, str(int(r["aportes_colaborador"])), border=1, align="C")
+                pdf.cell(16, 5.8, str(int(r["total_participaciones"])), border=1, align="C")
+                pdf.cell(20, 5.8, f"{int(r['beneficiarios_titular']):,}".replace(",", "."), border=1, align="R")
+                pdf.cell(28, 5.8, _texto_latin1(r["categorias_str"])[:18], border=1, new_x="LMARGIN", new_y="NEXT")
+
+    buffer = BytesIO()
+    pdf.output(buffer)
+    return buffer.getvalue()
+
+
+class PresentacionEjecutivaPDF(FPDF):
+    """Clase FPDF en formato Horizontal (A4 Landscape 297x210 mm) con estética de diapositivas UNAD/ECISA."""
+
+    def __init__(self, fecha_corte: str = "") -> None:
+        super().__init__(orientation="L", unit="mm", format="A4")
+        self.fecha_corte = fecha_corte or datetime.now().strftime("%Y-%m-%d %H:%M")
+        self.es_portada = False
+        self.titulo_lamina = ""
+        self.subtitulo_lamina = ""
+        self.set_auto_page_break(auto=False)
+
+    def header(self) -> None:
+        if self.es_portada:
+            return
+        # Banda superior azul institucional
+        self.set_fill_color(0, 75, 135)
+        self.rect(0, 0, 297, 20, style="F")
+        # Línea dorada de acento
+        self.set_fill_color(245, 158, 11)
+        self.rect(0, 20, 297, 1.5, style="F")
+
+        self.set_xy(12, 3.5)
+        self.set_text_color(255, 255, 255)
+        self.set_font("Helvetica", "B", 13)
+        self.cell(210, 7, _texto_latin1(self.titulo_lamina), align="L")
+
+        self.set_xy(12, 11.2)
+        self.set_font("Helvetica", "", 8.5)
+        self.set_text_color(219, 234, 254)
+        self.cell(210, 5, _texto_latin1(self.subtitulo_lamina), align="L")
+
+        self.set_xy(225, 6)
+        self.set_font("Helvetica", "B", 8.5)
+        self.set_text_color(255, 255, 255)
+        self.cell(60, 5, _texto_latin1("ECISA - UNAD (ZCBC)"), align="R")
+        self.set_xy(225, 11.5)
+        self.set_font("Helvetica", "", 7.5)
+        self.set_text_color(219, 234, 254)
+        self.cell(60, 4.5, _texto_latin1(f"Corte: {self.fecha_corte}"), align="R")
+
+    def footer(self) -> None:
+        if self.es_portada:
+            return
+        self.set_draw_color(226, 232, 240)
+        self.line(12, 198, 285, 198)
+        self.set_xy(12, 199.5)
+        self.set_font("Helvetica", "I", 7.5)
+        self.set_text_color(100, 116, 139)
+        self.cell(180, 5, _texto_latin1("Sistema de Gestion Academica ECISA - Presentacion Ejecutiva Integral"), align="L")
+        self.set_xy(230, 199.5)
+        self.cell(55, 5, _texto_latin1(f"Lamina {self.page_no()} / {{nb}}"), align="R")
+
+    def nueva_lamina(self, titulo: str, subtitulo: str = "") -> None:
+        self.es_portada = False
+        self.titulo_lamina = titulo
+        self.subtitulo_lamina = subtitulo
+        self.add_page()
+
+    def tarjeta_kpi(
+        self,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        etiqueta: str,
+        valor: str,
+        detalle: str = "",
+        color_borde: tuple = (0, 75, 135),
+    ) -> None:
+        self.set_fill_color(248, 250, 252)
+        self.set_draw_color(203, 213, 225)
+        self.rect(x, y, w, h, style="DF")
+        # Barra de acento izquierda
+        self.set_fill_color(*color_borde)
+        self.rect(x, y, 2.5, h, style="F")
+
+        self.set_xy(x + 4.5, y + 2.5)
+        self.set_font("Helvetica", "B", 7.5)
+        self.set_text_color(100, 116, 139)
+        self.cell(w - 6, 4.5, _texto_latin1(etiqueta)[:36])
+
+        self.set_xy(x + 4.5, y + 8)
+        self.set_font("Helvetica", "B", 15)
+        self.set_text_color(15, 23, 42)
+        self.cell(w - 6, 8, _texto_latin1(valor)[:22])
+
+        if detalle:
+            self.set_xy(x + 4.5, y + h - 6.5)
+            self.set_font("Helvetica", "", 7)
+            self.set_text_color(71, 85, 105)
+            self.cell(w - 6, 4.5, _texto_latin1(detalle)[:40])
+
+    def grafico_barras_horizontal(
+        self,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        titulo: str,
+        items: List[tuple],
+        sufijo: str = "",
+        color_barra: tuple = (2, 132, 199),
+        linea_meta: float = 0.0,
+        colores_semaforo: bool = False,
+        umbral_crit: float = 80.0,
+        umbral_meta: float = 100.0,
+    ) -> None:
+        """Dibuja un gráfico vectorial limpio de barras horizontales dentro de un recuadro."""
+        self.set_fill_color(255, 255, 255)
+        self.set_draw_color(226, 232, 240)
+        self.rect(x, y, w, h, style="DF")
+
+        self.set_xy(x + 3, y + 2.5)
+        self.set_font("Helvetica", "B", 9)
+        self.set_text_color(0, 75, 135)
+        self.cell(w - 6, 5.5, _texto_latin1(titulo)[:65])
+
+        if not items:
+            self.set_xy(x + 4, y + h / 2 - 3)
+            self.set_font("Helvetica", "I", 8.5)
+            self.set_text_color(148, 163, 184)
+            self.cell(w - 8, 6, _texto_latin1("Sin datos disponibles para graficar."), align="C")
+            return
+
+        top_items = items[:9]
+        max_val = max([float(v) for _, v in top_items] + ([linea_meta] if linea_meta > 0 else [1.0]))
+        if max_val <= 0:
+            max_val = 1.0
+
+        y_ini = y + 10.5
+        h_disp = h - 14.0
+        n = len(top_items)
+        paso = min(h_disp / max(n, 1), 13.0)
+        bar_h = max(4.2, paso * 0.62)
+
+        lbl_w = min(w * 0.42, 56.0)
+        val_w = 18.0
+        bar_x = x + 3 + lbl_w + 2
+        bar_max_w = max(20.0, w - lbl_w - val_w - 10)
+
+        for idx, (etq, val) in enumerate(top_items):
+            v_num = float(val)
+            cy = y_ini + idx * paso
+            self.set_xy(x + 3, cy)
+            self.set_font("Helvetica", "", 7.3)
+            self.set_text_color(30, 41, 59)
+            self.cell(lbl_w, bar_h, _texto_latin1(etq)[:30], align="R")
+
+            # Fondo pista
+            self.set_fill_color(241, 245, 249)
+            self.rect(bar_x, cy, bar_max_w, bar_h, style="F")
+
+            bw = max(0.8, (max(0.0, v_num) / max_val) * bar_max_w)
+            if colores_semaforo:
+                if v_num >= umbral_meta:
+                    c_fill = (22, 163, 74)
+                elif v_num < umbral_crit:
+                    c_fill = (220, 38, 38)
+                else:
+                    c_fill = (245, 158, 11)
+            else:
+                c_fill = color_barra
+            self.set_fill_color(*c_fill)
+            self.rect(bar_x, cy, min(bw, bar_max_w), bar_h, style="F")
+
+            self.set_xy(bar_x + bar_max_w + 1.5, cy)
+            self.set_font("Helvetica", "B", 7.3)
+            self.set_text_color(15, 23, 42)
+            v_txt = f"{v_num:,.1f}{sufijo}".replace(",", ".") if sufijo == "%" else f"{v_num:,.0f}{sufijo}".replace(",", ".")
+            self.cell(val_w, bar_h, _texto_latin1(v_txt), align="L")
+
+        if linea_meta > 0 and linea_meta <= max_val:
+            mx = bar_x + (linea_meta / max_val) * bar_max_w
+            self.set_draw_color(220, 38, 38)
+            self.line(mx, y_ini - 1, mx, y_ini + n * paso)
+
+
+def generar_pdf_presentacion_ejecutiva(
+    paquete: Dict[str, Any],
+    slides_activas: List[str] = None,
+    observaciones_admin: str = "",
+) -> bytes:
+    """
+    Genera en memoria (`bytes`) la Presentación Ejecutiva Integral de todo el aplicativo en
+    formato PDF Horizontal (A4 Landscape), con tarjetas KPI, tablas compactas y gráficas vectoriales.
+    """
+    activas = set(
+        slides_activas
+        or [
+            "portada",
+            "vision_360",
+            "docentes",
+            "aportes",
+            "matriculas",
+            "homologaciones",
+            "creditos",
+            "conclusiones",
+        ]
+    )
+
+    fecha_corte = str(paquete.get("fecha_corte") or datetime.now().strftime("%Y-%m-%d %H:%M"))
+    pdf = PresentacionEjecutivaPDF(fecha_corte=fecha_corte)
+    pdf.alias_nb_pages()
+
+    st_doc = paquete.get("docentes") or {}
+    ap_kpi = paquete.get("aportes_kpis") or {}
+    df_apo = paquete.get("aportes_df")
+    df_res_doc = paquete.get("aportes_resumen_docentes")
+    st_mat = paquete.get("matriculas") or {}
+    st_hom = paquete.get("homologaciones") or {}
+    cred = paquete.get("creditos") or {}
+    chat_cfg = paquete.get("chat_ecisa") or {}
+    hallazgos = paquete.get("hallazgos") or []
+
+    # -------------------------------------------------------------------------
+    # LÁMINA 1: PORTADA INSTITUCIONAL
+    # -------------------------------------------------------------------------
+    if "portada" in activas:
+        pdf.es_portada = True
+        pdf.add_page()
+        # Fondo azul lateral + encabezado
+        pdf.set_fill_color(0, 75, 135)
+        pdf.rect(0, 0, 297, 118, style="F")
+        pdf.set_fill_color(245, 158, 11)
+        pdf.rect(0, 118, 297, 3.5, style="F")
+
+        pdf.set_xy(20, 24)
+        pdf.set_font("Helvetica", "B", 11)
+        pdf.set_text_color(253, 224, 71)
+        pdf.cell(257, 7, _texto_latin1("UNIVERSIDAD NACIONAL ABIERTA Y A DISTANCIA - UNAD | ECISA (ZCBC)"))
+
+        pdf.set_xy(20, 40)
+        pdf.set_font("Helvetica", "B", 26)
+        pdf.set_text_color(255, 255, 255)
+        pdf.multi_cell(257, 13, _texto_latin1("PRESENTACION EJECUTIVA INTEGRAL\nSISTEMA DE GESTION ACADEMICA ECISA"))
+
+        pdf.set_xy(20, 86)
+        pdf.set_font("Helvetica", "", 12)
+        pdf.set_text_color(219, 234, 254)
+        pdf.cell(257, 7, _texto_latin1("Resumen Consolidado: Planta Docente, Aportes, Matriculas 2025-2026, Homologaciones y Creditos ECISA"))
+
+        pdf.set_xy(20, 102)
+        pdf.set_font("Helvetica", "I", 10)
+        pdf.cell(257, 6, _texto_latin1(f"Fecha de generacion y corte de datos: {fecha_corte}"))
+
+        # 5 cajas de cobertura de módulos en la franja blanca inferior
+        modulos_portada = [
+            ("1. Planta Docente", f"{int(st_doc.get('total_docentes', 0))} activos", "Resoluciones, Posgrados e Ingles"),
+            ("2. Aportes Docentes", f"{int(ap_kpi.get('total_aportes', 0))} aportes", f"{int(ap_kpi.get('total_beneficiarios', 0)):,} beneficiarios".replace(",", ".")),
+            ("3. Matriculas", f"{int(st_mat.get('total_matriculas', 0)):,} actas".replace(",", "."), "Comparativo 2025 vs 2026"),
+            ("4. Homologaciones", f"{int(st_hom.get('total_homologaciones', 0))} estudios", f"Prom. {float(st_hom.get('promedio_tiempo_total', 0.0)):.1f} dias"),
+            ("5. Creditos ECISA", f"{float(cred.get('cumplimiento_pct', 0.0)):.1f}% meta", f"{float(cred.get('total_realizado', 0.0)):,.0f} realizados".replace(",", ".")),
+        ]
+        for idx, (tit_m, val_m, sub_m) in enumerate(modulos_portada):
+            pdf.tarjeta_kpi(16 + idx * 54, 138, 50, 36, tit_m, val_m, sub_m)
+
+    # -------------------------------------------------------------------------
+    # LÁMINA 2: VISIÓN EJECUTIVA 360°
+    # -------------------------------------------------------------------------
+    if "vision_360" in activas:
+        pdf.nueva_lamina(
+            "VISION EJECUTIVA 360 - RESUMEN GENERAL DEL APLICATIVO",
+            "Indicadores consolidados de todos los modulos activos de la Escuela de Ciencias de la Salud (ECISA)",
+        )
+        tarjetas_360 = [
+            ("DOCENTES ACTIVOS", str(int(st_doc.get("total_docentes", 0))), f"{int(st_doc.get('total_horas_vinculacion', 0)):,} hrs vinculacion".replace(",", "."), (0, 75, 135)),
+            ("APORTES UNICOS", str(int(ap_kpi.get("total_aportes", 0))), f"{float(ap_kpi.get('pct_participacion', 0.0)):.1f}% docentes participan", (2, 132, 199)),
+            ("ACTAS MATRICULA", f"{int(st_mat.get('total_matriculas', 0)):,}".replace(",", "."), f"{int(st_mat.get('estudiantes_unicos', 0)):,} estudiantes unicos".replace(",", "."), (14, 116, 144)),
+            ("HOMOLOGACIONES", str(int(st_hom.get("total_homologaciones", 0))), f"Tiempo prom: {float(st_hom.get('promedio_tiempo_total', 0.0)):.1f} dias", (124, 58, 237)),
+            ("META CREDITOS 2026", f"{float(cred.get('cumplimiento_pct', 0.0)):.1f}%", f"Brecha: {float(cred.get('diferencia', 0.0)):+,.0f} cred.".replace(",", "."), (22, 163, 74) if float(cred.get("cumplimiento_pct", 0.0)) >= 100 else (220, 38, 38)),
+        ]
+        for idx, (e, v, d, col) in enumerate(tarjetas_360):
+            pdf.tarjeta_kpi(12 + idx * 55.5, 28, 52.5, 32, e, v, d, color_borde=col)
+
+        # Panel de síntesis ejecutiva
+        pdf.set_fill_color(248, 250, 252)
+        pdf.set_draw_color(203, 213, 225)
+        pdf.rect(12, 68, 273, 122, style="DF")
+        pdf.set_xy(18, 73)
+        pdf.set_font("Helvetica", "B", 11)
+        pdf.set_text_color(0, 75, 135)
+        pdf.cell(260, 7, _texto_latin1("Sintesis Estrategica Consolidada por Frente de Gestion"))
+
+        pdf.set_xy(18, 84)
+        pdf.set_font("Helvetica", "", 9.5)
+        pdf.set_text_color(30, 41, 59)
+        for idx_h, h in enumerate(hallazgos[:6], start=1):
+            pdf.set_x(18)
+            pdf.multi_cell(260, 6.2, _texto_latin1(f"{idx_h}. {h}"))
+            pdf.ln(2.5)
+
+    # -------------------------------------------------------------------------
+    # LÁMINA 3: PLANTA DOCENTE Y RESOLUCIONES
+    # -------------------------------------------------------------------------
+    if "docentes" in activas:
+        pdf.nueva_lamina(
+            "PLANTA DOCENTE, FORMACION Y NIVEL DE INGLES (MCER)",
+            "Distribucion de vinculacion, posgrados, certificacion de ingles y presencia territorial por centro",
+        )
+        pdf.tarjeta_kpi(12, 27, 65, 28, "DOCENTES ACTIVOS", str(int(st_doc.get("total_docentes", 0))), f"{int(st_doc.get('total_docentes_vigentes_hoy', 0))} con contrato vigente hoy")
+        pdf.tarjeta_kpi(81, 27, 65, 28, "HORAS VINCULACION", f"{int(st_doc.get('total_horas_vinculacion', 0)):,}".replace(",", "."), "Total horas contratadas", (2, 132, 199))
+        pdf.tarjeta_kpi(150, 27, 65, 28, "TITULOS POSGRADO", str(int(st_doc.get("total_posgrados", 0))), f"Total estudios: {int(st_doc.get('total_estudios', 0))}", (14, 116, 144))
+        pdf.tarjeta_kpi(219, 27, 66, 28, "SOPORTE INGLES DRIVE", str(int(st_doc.get("docentes_con_soporte_ingles", 0))), "Certificados cargados en Drive", (22, 163, 74))
+
+        dist_ing = [(k, v) for k, v in (st_doc.get("distribucion_ingles") or {}).items() if v > 0]
+        dist_ing.sort(key=lambda x: x[1], reverse=True)
+        dist_cen = sorted((st_doc.get("distribucion_centro") or {}).items(), key=lambda x: x[1], reverse=True)
+
+        pdf.grafico_barras_horizontal(12, 62, 134, 128, "Docentes por Nivel de Ingles (MCER)", dist_ing, color_barra=(0, 75, 135))
+        pdf.grafico_barras_horizontal(151, 62, 134, 128, "Docentes por Centro (CEAD / CCAV / UDR)", dist_cen, color_barra=(2, 132, 199))
+
+    # -------------------------------------------------------------------------
+    # LÁMINA 4: APORTES DOCENTES E IMPACTO
+    # -------------------------------------------------------------------------
+    if "aportes" in activas:
+        pdf.nueva_lamina(
+            "TABLERO DE APORTES DOCENTES E IMPACTO INSTITUCIONAL",
+            "Consolidado de aportes unicos en 7 categorias, cobertura de planta y beneficiarios impactados",
+        )
+        pdf.tarjeta_kpi(12, 27, 65, 28, "APORTES UNICOS", str(int(ap_kpi.get("total_aportes", 0))), "Sin doble conteo por colaboracion")
+        pdf.tarjeta_kpi(81, 27, 65, 28, "PARTICIPACION DOCENTE", f"{float(ap_kpi.get('pct_participacion', 0.0)):.1f}%", f"{int(ap_kpi.get('docentes_participantes', 0))} de {int(ap_kpi.get('total_planta', 0))} docentes", (22, 163, 74))
+        pdf.tarjeta_kpi(150, 27, 65, 28, "BENEFICIARIOS", f"{int(ap_kpi.get('total_beneficiarios', 0)):,}".replace(",", "."), "Beneficiarios directos acumulados", (2, 132, 199))
+        pdf.tarjeta_kpi(219, 27, 66, 28, "CON SOPORTE VALIDO", f"{float(ap_kpi.get('pct_soporte', 0.0)):.1f}%", f"{int(ap_kpi.get('con_soporte', 0))} aportes con archivo/enlace", (245, 158, 11))
+
+        items_cat = []
+        if df_apo is not None and not df_apo.empty and "categoria" in df_apo.columns:
+            vc = df_apo["categoria"].value_counts()
+            items_cat = [(str(k), int(v)) for k, v in vc.items()]
+        pdf.grafico_barras_horizontal(12, 62, 132, 128, "Aportes por Categoria Institucional (7 Ejes)", items_cat, color_barra=(0, 75, 135))
+
+        items_doc = []
+        if df_res_doc is not None and not df_res_doc.empty:
+            top_d = df_res_doc[df_res_doc["total_participaciones"] > 0].head(9)
+            items_doc = [(str(r["nombre_completo"]), int(r["total_participaciones"])) for _, r in top_d.iterrows()]
+        pdf.grafico_barras_horizontal(149, 62, 136, 128, "Top Docentes por Participacion (Titular + Colaborador)", items_doc, color_barra=(14, 116, 144))
+
+    # -------------------------------------------------------------------------
+    # LÁMINA 5: MATRÍCULAS 2025 VS 2026
+    # -------------------------------------------------------------------------
+    if "matriculas" in activas:
+        pdf.nueva_lamina(
+            "ANALITICA DE MATRICULAS (ACTAS 2025 VS 2026)",
+            "Volumen de actas, estudiantes unicos, condicion de matricula y distribucion por centro y programa",
+        )
+        por_anio = st_mat.get("por_anio") or {}
+        pdf.tarjeta_kpi(12, 27, 65, 28, "TOTAL ACTAS", f"{int(st_mat.get('total_matriculas', 0)):,}".replace(",", "."), f"2025: {int(por_anio.get('2025', 0)):,} | 2026: {int(por_anio.get('2026', 0)):,}".replace(",", "."))
+        pdf.tarjeta_kpi(81, 27, 65, 28, "ESTUDIANTES UNICOS", f"{int(st_mat.get('estudiantes_unicos', 0)):,}".replace(",", "."), "Documentos unicos identificados", (2, 132, 199))
+        pdf.tarjeta_kpi(150, 27, 65, 28, "ESTUDIANTES NUEVOS", f"{int(st_mat.get('total_nuevos', 0)):,}".replace(",", "."), "Condicion Nuevo", (22, 163, 74))
+        pdf.tarjeta_kpi(219, 27, 66, 28, "ANTIGUOS / CONT.", f"{int(st_mat.get('total_antiguos', 0)):,}".replace(",", "."), f"Continuidad/Otros: {int(st_mat.get('total_continuidad_otros', 0)):,}".replace(",", "."), (245, 158, 11))
+
+        top_cen_m = sorted((st_mat.get("por_centro") or {}).items(), key=lambda x: x[1], reverse=True)
+        top_prog_m = sorted((st_mat.get("por_programa") or {}).items(), key=lambda x: x[1], reverse=True)
+        pdf.grafico_barras_horizontal(12, 62, 132, 128, "Top Centros por Actas de Matricula", top_cen_m, color_barra=(0, 75, 135))
+        pdf.grafico_barras_horizontal(149, 62, 136, 128, "Top Programas Academicos por Matriculas", top_prog_m, color_barra=(2, 132, 199))
+
+    # -------------------------------------------------------------------------
+    # LÁMINA 6: HOMOLOGACIONES 2026
+    # -------------------------------------------------------------------------
+    if "homologaciones" in activas:
+        pdf.nueva_lamina(
+            "SEGUIMIENTO Y TIEMPOS DE HOMOLOGACIONES 2026 (ZCBC)",
+            "Volumen de estudios por tipo (int, egr, ext) y tiempos promedio de respuesta por actor del flujo",
+        )
+        pdf.tarjeta_kpi(12, 27, 65, 28, "TOTAL ESTUDIOS", str(int(st_hom.get("total_homologaciones", 0))), f"Int: {int(st_hom.get('total_int', 0))} | Egr: {int(st_hom.get('total_egr', 0))} | Ext: {int(st_hom.get('total_ext', 0))}")
+        pdf.tarjeta_kpi(81, 27, 65, 28, "TIEMPO TOTAL PROM.", f"{float(st_hom.get('promedio_tiempo_total', 0.0)):.1f} d", f"Dias calendario: {float(st_hom.get('promedio_dias_calendario', 0.0)):.1f} d", (124, 58, 237))
+        pdf.tarjeta_kpi(150, 27, 65, 28, "TIEMPO ACTORES", f"{float(st_hom.get('promedio_tiempo_actores', 0.0)):.1f} d", f"Tutor prom: {float(st_hom.get('promedio_tutor', 0.0)):.1f} d", (2, 132, 199))
+        pdf.tarjeta_kpi(219, 27, 66, 28, "ADMON / ENVIO", f"{float(st_hom.get('promedio_tiempo_admon', 0.0)):.1f} d", f"Envio prom: {float(st_hom.get('promedio_tiempo_envio', 0.0)):.1f} d", (245, 158, 11))
+
+        items_actores = [
+            ("Lider Homologacion", float(st_hom.get("promedio_lider_hom", 0.0))),
+            ("Tutor Encargado", float(st_hom.get("promedio_tutor", 0.0))),
+            ("Lider de Programa", float(st_hom.get("promedio_lider_prog", 0.0))),
+            ("Tiempo Administracion", float(st_hom.get("promedio_tiempo_admon", 0.0))),
+            ("Tiempo de Envio", float(st_hom.get("promedio_tiempo_envio", 0.0))),
+            ("Tiempo Total Tramite", float(st_hom.get("promedio_tiempo_total", 0.0))),
+        ]
+        top_cen_h = sorted((st_hom.get("por_centro") or {}).items(), key=lambda x: x[1], reverse=True)
+        pdf.grafico_barras_horizontal(12, 62, 134, 128, "Tiempos Promedio por Etapa / Actor (Dias)", items_actores, sufijo=" d", color_barra=(124, 58, 237))
+        pdf.grafico_barras_horizontal(151, 62, 134, 128, "Estudios de Homologacion por Centro Regional", top_cen_h, color_barra=(0, 75, 135))
+
+    # -------------------------------------------------------------------------
+    # LÁMINA 7: PROYECCIÓN VS EJECUCIÓN DE CRÉDITOS ECISA 2026
+    # -------------------------------------------------------------------------
+    if "creditos" in activas:
+        pdf.nueva_lamina(
+            "PROYECCION VS EJECUCION DE CREDITOS ECISA 2026",
+            "Cumplimiento de metas por CEAD y analisis ejecutivo oficial del Chat Analitico ECISA",
+        )
+        u_crit = float(chat_cfg.get("umbral_critico", 80.0))
+        u_meta = float(chat_cfg.get("umbral_meta", 100.0))
+
+        pdf.tarjeta_kpi(12, 27, 65, 28, "PROYECTADOS (proy_zon)", f"{float(cred.get('total_proyectado', 0.0)):,.0f}".replace(",", "."), "Meta zonal ECISA 2026")
+        pdf.tarjeta_kpi(81, 27, 65, 28, "REALIZADOS (creditos)", f"{float(cred.get('total_realizado', 0.0)):,.0f}".replace(",", "."), "Creditos ejecutados", (2, 132, 199))
+        pdf.tarjeta_kpi(150, 27, 65, 28, "DIFERENCIA NETA", f"{float(cred.get('diferencia', 0.0)):+,.0f}".replace(",", "."), "Realizados - Proyectados", (22, 163, 74) if float(cred.get("diferencia", 0.0)) >= 0 else (220, 38, 38))
+        pdf.tarjeta_kpi(219, 27, 66, 28, "% CUMPLIMIENTO", f"{float(cred.get('cumplimiento_pct', 0.0)):.1f}%", f"Meta {u_meta:.0f}% | Critico <{u_crit:.0f}%", (22, 163, 74) if float(cred.get("cumplimiento_pct", 0.0)) >= u_meta else (245, 158, 11))
+
+        df_cead = cred.get("df_por_cead")
+        items_cead = []
+        if df_cead is not None and not df_cead.empty:
+            for _, r in df_cead.sort_values("cumplimiento_pct", ascending=False).iterrows():
+                items_cead.append((str(r["nombrecead"]), float(r["cumplimiento_pct"])))
+
+        pdf.grafico_barras_horizontal(
+            12,
+            62,
+            138,
+            128,
+            "% Cumplimiento de Meta por CEAD (Semaforo)",
+            items_cead,
+            sufijo="%",
+            linea_meta=u_meta,
+            colores_semaforo=True,
+            umbral_crit=u_crit,
+            umbral_meta=u_meta,
+        )
+
+        # Panel derecho: Análisis Oficial del Chat ECISA o Top Programas
+        pdf.set_fill_color(248, 250, 252)
+        pdf.set_draw_color(203, 213, 225)
+        pdf.rect(155, 62, 130, 128, style="DF")
+        pdf.set_xy(159, 65)
+        pdf.set_font("Helvetica", "B", 9)
+        pdf.set_text_color(0, 75, 135)
+        analisis_pub = str(chat_cfg.get("analisis_publicado") or "").strip()
+        if analisis_pub:
+            pdf.cell(122, 5.5, _texto_latin1("Analisis Oficial (Chat Analitico ECISA)"))
+            pdf.set_xy(159, 73)
+            pdf.set_font("Helvetica", "", 7.8)
+            pdf.set_text_color(30, 41, 59)
+            limpio = analisis_pub.replace("**", "").replace("### ", "").replace("## ", "").replace("`", "")
+            pdf.multi_cell(122, 4.5, _texto_latin1(limpio[:1350]))
+        else:
+            pdf.cell(122, 5.5, _texto_latin1("Top Programas por Brecha de Creditos"))
+            df_prog = cred.get("df_por_programa")
+            if df_prog is not None and not df_prog.empty:
+                pdf.set_xy(159, 73)
+                pdf.set_font("Helvetica", "", 7.6)
+                pdf.set_text_color(30, 41, 59)
+                for _, rp in df_prog.sort_values("diferencia", ascending=True).head(10).iterrows():
+                    pdf.set_x(159)
+                    linea_p = f"- {str(rp['pro_descripcion'])[:34]}: {float(rp['cumplimiento_pct']):.1f}% ({float(rp['diferencia']):+,.0f})".replace(",", ".")
+                    pdf.multi_cell(122, 4.6, _texto_latin1(linea_p))
+                    pdf.ln(1.2)
+
+    # -------------------------------------------------------------------------
+    # LÁMINA 8: CONCLUSIONES, ALERTAS Y PLAN DE ACCIÓN
+    # -------------------------------------------------------------------------
+    if "conclusiones" in activas:
+        pdf.nueva_lamina(
+            "CONCLUSIONES, ALERTAS Y COMPROMISOS DE GESTION",
+            "Hallazgos priorizados automaticamente y observaciones registradas por la administracion",
+        )
+        # Columna izquierda: Hallazgos automáticos
+        pdf.set_fill_color(248, 250, 252)
+        pdf.set_draw_color(203, 213, 225)
+        pdf.rect(12, 28, 136, 162, style="DF")
+        pdf.set_xy(17, 33)
+        pdf.set_font("Helvetica", "B", 10)
+        pdf.set_text_color(0, 75, 135)
+        pdf.cell(126, 6, _texto_latin1("Hallazgos Clave del Aplicativo"))
+        pdf.set_xy(17, 42)
+        pdf.set_font("Helvetica", "", 8.6)
+        pdf.set_text_color(30, 41, 59)
+        for idx_h, h in enumerate(hallazgos, start=1):
+            pdf.set_x(17)
+            pdf.multi_cell(126, 5.4, _texto_latin1(f"{idx_h}. {h}"))
+            pdf.ln(2.2)
+
+        # Columna derecha: Observaciones / Compromisos editables
+        pdf.set_fill_color(255, 251, 235)
+        pdf.set_draw_color(245, 158, 11)
+        pdf.rect(153, 28, 132, 162, style="DF")
+        pdf.set_xy(158, 33)
+        pdf.set_font("Helvetica", "B", 10)
+        pdf.set_text_color(146, 64, 14)
+        pdf.cell(122, 6, _texto_latin1("Observaciones y Compromisos de la Sesion"))
+        pdf.set_xy(158, 42)
+        pdf.set_font("Helvetica", "", 8.8)
+        pdf.set_text_color(30, 41, 59)
+        obs_txt = str(observaciones_admin or "").strip() or str(chat_cfg.get("notas_contexto") or "").strip() or (
+            "1. Dar seguimiento a centros con cumplimiento de creditos inferior al umbral critico.\n"
+            "2. Promover el registro completo de aportes docentes y certificaciones de ingles en Drive.\n"
+            "3. Monitorear tiempos de respuesta por actor en homologaciones ZCBC."
+        )
+        pdf.multi_cell(122, 5.6, _texto_latin1(obs_txt[:1500]))
+
+    buffer = BytesIO()
+    pdf.output(buffer)
+    return buffer.getvalue()

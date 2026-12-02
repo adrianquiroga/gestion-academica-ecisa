@@ -452,12 +452,20 @@ else:
             else:
                 for a in aportes_sel:
                     with st.container(border=True):
+                        tit_a = str(a.get("titulo_aporte") or "").strip() or str(a.get("subcategoria") or "(Sin título)")
+                        sub_a = a.get("subcategoria") or "-"
+                        f_a = str(a.get("fecha_realizacion") or "-")[:10]
+                        ben_a = a.get("beneficiarios") if a.get("beneficiarios") is not None else 0
                         st.markdown(
-                            f"**[{a.get('categoria')}]** {a.get('titulo_aporte')} (`{a.get('periodo_academico')}`)"
+                            f"**[{a.get('categoria')}]** {tit_a} (`{a.get('periodo_academico')}`)"
                         )
+                        st.caption(f"🏷️ Subcategoría: `{sub_a}` | 📅 Fecha: `{f_a}` | 👥 Beneficiarios: `{ben_a}`")
+                        if a.get("otros_docentes_colaboradores"):
+                            st.caption(f"🤝 Colaboradores: {a.get('otros_docentes_colaboradores')}")
                         if a.get("descripcion"):
                             st.caption(a.get("descripcion"))
                         if a.get("soporte_url"):
-                            st.markdown(f"🔗 [Abrir Evidencia en Google Drive]({a['soporte_url']})")
+                            etq_l = "📂 Abrir Evidencia en Google Drive" if "drive.google.com" in str(a["soporte_url"]).lower() else "🔗 Abrir Enlace del Soporte"
+                            st.markdown(f"[{etq_l}]({a['soporte_url']})")
                         else:
                             st.caption("Sin evidencia adjunta")

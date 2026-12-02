@@ -7,7 +7,7 @@ Adaptado para manejar todos los campos de `Resoluciones Docentes.xlsx` (UNAD):
 4. Gestión dinámica de títulos académicos (`docente_estudios`) y aportes (`docente_aportes`) con soportes en Drive.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 import importlib
 from pathlib import Path
 import sys
@@ -35,6 +35,7 @@ validar_archivo_soporte = _drive_svc.validar_archivo_soporte
 
 CARPETA_DRIVE_SOPORTES_INGLES_URL = _doc_svc.CARPETA_DRIVE_SOPORTES_INGLES_URL
 CATEGORIAS_APORTE = _doc_svc.CATEGORIAS_APORTE
+SUBCATEGORIAS_APORTE = _doc_svc.SUBCATEGORIAS_APORTE
 ESTADOS_DOCENTE = _doc_svc.ESTADOS_DOCENTE
 MODALIDADES_VINCULACION = _doc_svc.MODALIDADES_VINCULACION
 NIVELES_FORMACION = _doc_svc.NIVELES_FORMACION
@@ -42,6 +43,7 @@ NIVELES_FORMACION_MAXIMO = _doc_svc.NIVELES_FORMACION_MAXIMO
 NIVELES_INGLES = _doc_svc.NIVELES_INGLES
 RUTA_EXCEL_INGLES_RESPUESTAS_DEFECTO = _doc_svc.RUTA_EXCEL_INGLES_RESPUESTAS_DEFECTO
 RUTA_EXCEL_RESOLUCIONES_DEFECTO = _doc_svc.RUTA_EXCEL_RESOLUCIONES_DEFECTO
+actualizar_aporte_docente = _doc_svc.actualizar_aporte_docente
 agregar_aporte_docente = _doc_svc.agregar_aporte_docente
 agregar_estudio_docente = _doc_svc.agregar_estudio_docente
 actualizar_estados_por_fecha_termina = _doc_svc.actualizar_estados_por_fecha_termina
@@ -49,16 +51,21 @@ buscar_docente = _doc_svc.buscar_docente
 eliminar_aporte_docente = _doc_svc.eliminar_aporte_docente
 eliminar_estudio_docente = _doc_svc.eliminar_estudio_docente
 etiqueta_estado_docente = _doc_svc.etiqueta_estado_docente
+etiqueta_titulo_aporte = _doc_svc.etiqueta_titulo_aporte
 etiqueta_vigencia_contrato = _doc_svc.etiqueta_vigencia_contrato
+formatear_colaboradores = _doc_svc.formatear_colaboradores
 guardar_o_actualizar_docente = _doc_svc.guardar_o_actualizar_docente
 importar_resoluciones_excel_a_supabase = _doc_svc.importar_resoluciones_excel_a_supabase
 importar_respuestas_ingles_a_supabase = _doc_svc.importar_respuestas_ingles_a_supabase
+listar_catalogo_docentes_activos = _doc_svc.listar_catalogo_docentes_activos
 normalizar_estado_docente = _doc_svc.normalizar_estado_docente
 consolidar_estudios_docente = _doc_svc.consolidar_estudios_docente
 obtener_aportes_docente = _doc_svc.obtener_aportes_docente
 obtener_estado_efectivo_docente = _doc_svc.obtener_estado_efectivo_docente
 obtener_estudios_docente = _doc_svc.obtener_estudios_docente
+parsear_colaboradores = _doc_svc.parsear_colaboradores
 previsualizar_excel_local = _doc_svc.previsualizar_excel_local
+validar_url_soporte = _doc_svc.validar_url_soporte
 
 cambiar_clave_docente = _auth_mod.cambiar_clave_docente
 es_admin = _auth_mod.es_admin
@@ -639,45 +646,118 @@ with tab_estudios:
                                 st.error(msg_del)
 
 # -----------------------------------------------------------------------------
-# PESTAÑA 4: APORTES ACADÉMICOS E INSTITUCIONALES (SUBCARPETA POR DOCENTE EN DRIVE)
+# PESTAÑA 4: APORTES ACADÉMICOS E INSTITUCIONALES (SUBCARPETA POR DOCENTE EN DRIVE O ENLACE)
 # -----------------------------------------------------------------------------
 with tab_aportes:
     nombre_subcarpeta_docente = f"{documento_docente} - {docente_actual.get('nombre_completo', 'Docente').strip()}"
-    col_form_apo, col_list_apo = st.columns([1.15, 1.85])
+    catalogo_docentes = listar_catalogo_docentes_activos()
+    opciones_colabs = [
+        item["etiqueta"]
+        for item in catalogo_docentes
+        if item.get("id") != docente_id and item.get("documento") != str(documento_docente).strip()
+    ]
+
+    col_form_apo, col_list_apo = st.columns([1.25, 1.75])
 
     with col_form_apo:
         with st.container(border=True):
             st.markdown("##### ➕ Registrar Nuevo Aporte")
             st.caption(
-                f"📁 Los anexos se guardarán automáticamente en Google Drive dentro de la subcarpeta del docente: "
-                f"**`{nombre_subcarpeta_docente}`**"
+                f"📁 Si adjuntas archivo, se guardará en Google Drive en **`{nombre_subcarpeta_docente}`**. "
+                "También puedes pegar directamente el enlace del soporte."
             )
-            with st.form("form_nuevo_aporte", clear_on_submit=True):
-                apo_categoria = st.selectbox("Categoría del Aporte *", options=CATEGORIAS_APORTE)
-                apo_periodo = st.text_input(
-                    "Periodo Académico *",
-                    value=str(docente_actual.get("periodo_academico") or "2026-2201"),
+            st.info(
+                "ℹ️ Si este aporte se comparte con más de un docente, regístralo una sola vez e incluye abajo "
+                "a los **otros docentes colaboradores** para evitar doble conteo en el tablero.",
+            )
+
+            # Categoría y Subcategoría reactivas (fuera de st.form para actualización inmediata)
+            apo_categoria = st.selectbox(
+                "Categoría del Aporte *",
+                options=CATEGORIAS_APORTE,
+                key="sel_nueva_cat_aporte",
+            )
+            subcats_disp = SUBCATEGORIAS_APORTE.get(apo_categoria, ["Otro"])
+            apo_subcat_sel = st.selectbox(
+                "Subcategoría del Aporte *",
+                options=subcats_disp,
+                key=f"sel_nueva_subcat_{apo_categoria}",
+            )
+            apo_subcat_otra = ""
+            if apo_subcat_sel == "Otro":
+                apo_subcat_otra = st.text_input(
+                    "Especificar otra subcategoría",
+                    value="",
+                    key="txt_otra_subcat_aporte",
                 )
-                apo_titulo = st.text_input("Título del Aporte *", placeholder="Ej: Publicación artículo / Semillero / Ponencia")
-                apo_descripcion = st.text_area("Descripción y Resultados", height=90)
+
+            with st.form("form_nuevo_aporte", clear_on_submit=True):
+                c_f1, c_f2 = st.columns(2)
+                with c_f1:
+                    apo_fecha_real = st.date_input(
+                        "Fecha de realización *",
+                        value=date.today(),
+                        format="DD/MM/YYYY",
+                    )
+                with c_f2:
+                    apo_periodo = st.text_input(
+                        "Periodo Académico *",
+                        value=str(docente_actual.get("periodo_academico") or "2026-2201"),
+                    )
+
+                apo_titulo = st.text_input("Título del Aporte", value="", placeholder="")
+                apo_beneficiarios = st.number_input(
+                    "Beneficiarios (cantidad)",
+                    min_value=0,
+                    value=0,
+                    step=1,
+                    help="Número total de beneficiarios directos impactados por el aporte.",
+                )
+
+                apo_colabs_sel = st.multiselect(
+                    "Otros docentes colaboradores (planta ECISA)",
+                    options=opciones_colabs,
+                    placeholder="Selecciona docentes colaboradores (opcional)",
+                )
+                apo_colabs_ext = st.text_input(
+                    "Otros colaboradores externos / no listados (opcional, separados por ;)",
+                    value="",
+                    placeholder="",
+                )
+
+                apo_descripcion = st.text_area("Descripción y Resultados", height=85)
+
+                st.markdown("**Evidencia o Certificado (Archivo o Enlace)**")
                 apo_archivo = st.file_uploader(
                     "Evidencia o Certificado (Opcional - PDF/PNG/JPG máx. 5 MB)",
                     type=["pdf", "png", "jpg", "jpeg"],
                     key="uploader_aporte",
                 )
+                apo_enlace = st.text_input(
+                    "O enlace del soporte (Opcional - Google Drive, OneDrive, DOI, Web)",
+                    value="",
+                    placeholder="https://drive.google.com/...",
+                    help="Si pegas un enlace de Google Drive, asegúrate de compartirlo con permiso de lectura o 'Cualquier persona con el enlace'.",
+                )
                 btn_add_aporte = st.form_submit_button("➕ Registrar Aporte", type="primary", use_container_width=True)
 
             if btn_add_aporte:
-                if not apo_titulo.strip() or not apo_periodo.strip():
-                    st.error("El título del aporte y el periodo académico son obligatorios.")
+                subcat_final = (apo_subcat_otra.strip() if apo_subcat_sel == "Otro" and apo_subcat_otra.strip() else apo_subcat_sel)
+                lista_colabs = list(apo_colabs_sel) + parsear_colaboradores(apo_colabs_ext)
+                colabs_final = formatear_colaboradores(lista_colabs)
+
+                if not apo_periodo.strip():
+                    st.error("El periodo académico es obligatorio.")
                 else:
                     url_soporte_apo = None
-                    fallo_drive_apo = False
+                    tipo_soporte_apo = None
+                    fallo_soporte_apo = False
+
                     if apo_archivo is not None:
                         es_val, msg_val = validar_archivo_soporte(apo_archivo)
                         if not es_val:
                             st.error(f"❌ {msg_val}")
-                            fallo_drive_apo = True
+                            fallo_soporte_apo = True
                         else:
                             with st.spinner(
                                 f"Subiendo evidencia a Google Drive en la subcarpeta `{nombre_subcarpeta_docente}`..."
@@ -691,18 +771,32 @@ with tab_aportes:
                                 )
                             if ok_up and url_up:
                                 url_soporte_apo = url_up
+                                tipo_soporte_apo = "drive"
                             else:
                                 st.error(f"❌ {msg_up}")
-                                fallo_drive_apo = True
+                                fallo_soporte_apo = True
+                    elif apo_enlace and apo_enlace.strip():
+                        ok_url, res_url = validar_url_soporte(apo_enlace)
+                        if not ok_url:
+                            st.error(f"❌ {res_url}")
+                            fallo_soporte_apo = True
+                        else:
+                            url_soporte_apo = res_url
+                            tipo_soporte_apo = "drive" if "drive.google.com" in res_url.lower() else "enlace"
 
-                    if not fallo_drive_apo:
+                    if not fallo_soporte_apo:
                         ok_ins, msg_ins = agregar_aporte_docente(
                             docente_id=docente_id,
                             categoria=apo_categoria,
+                            subcategoria=subcat_final,
                             titulo_aporte=apo_titulo,
                             descripcion=apo_descripcion,
                             periodo_academico=apo_periodo,
+                            fecha_realizacion=apo_fecha_real.isoformat() if apo_fecha_real else None,
+                            beneficiarios=int(apo_beneficiarios),
+                            otros_docentes_colaboradores=colabs_final,
                             soporte_url=url_soporte_apo,
+                            tipo_soporte=tipo_soporte_apo,
                         )
                         if ok_ins:
                             st.toast(msg_ins, icon="🚀")
@@ -723,24 +817,161 @@ with tab_aportes:
         if not aportes_actuales:
             st.info("Aún no hay aportes registrados para este docente.")
         else:
+            id_editando = st.session_state.get("aporte_editando_id")
             for ap in aportes_actuales:
+                ap_id = str(ap["id"])
                 with st.container(border=True):
-                    c_info, c_link, c_del = st.columns([3.2, 1.3, 0.7])
+                    c_info, c_link, c_edit, c_del = st.columns([3.0, 1.25, 0.55, 0.55])
+                    tit_mostrar = etiqueta_titulo_aporte(ap)
+                    sub_txt = ap.get("subcategoria") or "-"
+                    f_real_txt = str(ap.get("fecha_realizacion") or "-")[:10]
+                    ben_txt = ap.get("beneficiarios") if ap.get("beneficiarios") is not None else 0
+                    colabs_txt = ap.get("otros_docentes_colaboradores") or ""
                     with c_info:
-                        st.markdown(f"**[{ap.get('categoria')}]** {ap.get('titulo_aporte')}")
-                        st.caption(f"🗓️ Periodo: `{ap.get('periodo_academico')}`")
+                        st.markdown(f"**[{ap.get('categoria')}]** {tit_mostrar}")
+                        st.caption(
+                            f"🏷️ Subcategoría: `{sub_txt}` | 📅 Realización: `{f_real_txt}` | "
+                            f"🗓️ Periodo: `{ap.get('periodo_academico')}` | 👥 Beneficiarios: `{ben_txt}`"
+                        )
+                        if colabs_txt:
+                            st.caption(f"🤝 Colaboradores: {colabs_txt}")
                         if ap.get("descripcion"):
                             st.write(ap.get("descripcion"))
                     with c_link:
                         if ap.get("soporte_url"):
-                            st.link_button("📂 Ver Evidencia Drive", url=str(ap["soporte_url"]), use_container_width=True)
+                            es_drive = "drive.google.com" in str(ap["soporte_url"]).lower()
+                            etq_btn = "📂 Ver Evidencia Drive" if es_drive else "🔗 Abrir Enlace"
+                            st.link_button(etq_btn, url=str(ap["soporte_url"]), use_container_width=True)
                         else:
                             st.caption("Sin evidencia adjunta")
+                    with c_edit:
+                        if st.button("✏️", key=f"edit_apo_{ap_id}", help="Editar este aporte", use_container_width=True):
+                            st.session_state["aporte_editando_id"] = None if id_editando == ap_id else ap_id
+                            st.rerun()
                     with c_del:
-                        if st.button("🗑️", key=f"del_apo_{ap['id']}", help="Eliminar este aporte", use_container_width=True):
+                        if st.button("🗑️", key=f"del_apo_{ap_id}", help="Eliminar este aporte", use_container_width=True):
                             ok_del, msg_del = eliminar_aporte_docente(ap["id"])
                             if ok_del:
+                                if st.session_state.get("aporte_editando_id") == ap_id:
+                                    st.session_state["aporte_editando_id"] = None
                                 st.toast(msg_del, icon="🗑️")
                                 st.rerun()
                             else:
                                 st.error(msg_del)
+
+                    # Panel de edición en línea si el usuario hizo clic en ✏️
+                    if id_editando == ap_id:
+                        st.divider()
+                        st.markdown("###### ✏️ Editando Aporte")
+                        cat_cur = ap.get("categoria") if ap.get("categoria") in CATEGORIAS_APORTE else CATEGORIAS_APORTE[0]
+                        ed_cat = st.selectbox(
+                            "Categoría *",
+                            options=CATEGORIAS_APORTE,
+                            index=CATEGORIAS_APORTE.index(cat_cur),
+                            key=f"ed_cat_{ap_id}",
+                        )
+                        sub_opts = list(SUBCATEGORIAS_APORTE.get(ed_cat, ["Otro"]))
+                        sub_cur = str(ap.get("subcategoria") or "").strip()
+                        if sub_cur and sub_cur not in sub_opts:
+                            sub_opts = [sub_cur] + sub_opts
+                        idx_sub = sub_opts.index(sub_cur) if sub_cur in sub_opts else 0
+                        ed_sub = st.selectbox(
+                            "Subcategoría *",
+                            options=sub_opts,
+                            index=idx_sub,
+                            key=f"ed_sub_{ap_id}_{ed_cat}",
+                        )
+
+                        colabs_cur_list = parsear_colaboradores(ap.get("otros_docentes_colaboradores"))
+                        colabs_sel_init = [c for c in colabs_cur_list if c in opciones_colabs]
+                        colabs_ext_init = "; ".join([c for c in colabs_cur_list if c not in opciones_colabs])
+
+                        try:
+                            f_init = date.fromisoformat(str(ap.get("fecha_realizacion"))[:10]) if ap.get("fecha_realizacion") else date.today()
+                        except Exception:
+                            f_init = date.today()
+
+                        with st.form(f"form_editar_aporte_{ap_id}"):
+                            ec1, ec2, ec3 = st.columns([1, 1, 0.8])
+                            with ec1:
+                                ed_fecha = st.date_input("Fecha de realización *", value=f_init, format="DD/MM/YYYY")
+                            with ec2:
+                                ed_periodo = st.text_input("Periodo Académico *", value=str(ap.get("periodo_academico") or ""))
+                            with ec3:
+                                ed_ben = st.number_input("Beneficiarios", min_value=0, value=int(ap.get("beneficiarios") or 0), step=1)
+
+                            ed_tit = st.text_input("Título del Aporte", value=str(ap.get("titulo_aporte") or ""), placeholder="")
+                            ed_colabs_sel = st.multiselect("Otros docentes colaboradores", options=opciones_colabs, default=colabs_sel_init)
+                            ed_colabs_ext = st.text_input("Otros colaboradores externos (separados por ;)", value=colabs_ext_init)
+                            ed_desc = st.text_area("Descripción y Resultados", value=str(ap.get("descripcion") or ""), height=75)
+                            ed_enlace = st.text_input("Enlace del soporte", value=str(ap.get("soporte_url") or ""), placeholder="https://...")
+                            ed_archivo = st.file_uploader(
+                                "O reemplazar con nuevo archivo (PDF/PNG/JPG máx. 5 MB)",
+                                type=["pdf", "png", "jpg", "jpeg"],
+                                key=f"ed_file_{ap_id}",
+                            )
+                            b_save, b_cancel = st.columns(2)
+                            with b_save:
+                                btn_save_ed = st.form_submit_button("💾 Guardar Cambios", type="primary", use_container_width=True)
+                            with b_cancel:
+                                btn_cancel_ed = st.form_submit_button("Cancelar", use_container_width=True)
+
+                        if btn_cancel_ed:
+                            st.session_state["aporte_editando_id"] = None
+                            st.rerun()
+
+                        if btn_save_ed:
+                            nueva_url_ed = ed_enlace.strip() or None
+                            nuevo_tipo_ed = (
+                                "drive" if (nueva_url_ed and "drive.google.com" in nueva_url_ed.lower()) else ("enlace" if nueva_url_ed else None)
+                            )
+                            error_ed = False
+                            if ed_archivo is not None:
+                                es_val, msg_val = validar_archivo_soporte(ed_archivo)
+                                if not es_val:
+                                    st.error(f"❌ {msg_val}")
+                                    error_ed = True
+                                else:
+                                    with st.spinner("Subiendo nuevo soporte a Google Drive..."):
+                                        ok_up, url_up, msg_up = subir_soporte_drive(
+                                            uploaded_file=ed_archivo,
+                                            documento=documento_docente,
+                                            carpeta_categoria=f"{nombre_subcarpeta_docente}/{ed_cat}",
+                                            etiqueta_archivo=f"Aporte_{ed_cat}",
+                                            root_folder_id=FOLDER_ID_SOPORTES_APORTES,
+                                        )
+                                    if ok_up and url_up:
+                                        nueva_url_ed = url_up
+                                        nuevo_tipo_ed = "drive"
+                                    else:
+                                        st.error(f"❌ {msg_up}")
+                                        error_ed = True
+                            elif nueva_url_ed:
+                                ok_u, msg_u = validar_url_soporte(nueva_url_ed)
+                                if not ok_u:
+                                    st.error(f"❌ {msg_u}")
+                                    error_ed = True
+                                else:
+                                    nueva_url_ed = msg_u
+
+                            if not error_ed:
+                                colabs_ed_final = formatear_colaboradores(list(ed_colabs_sel) + parsear_colaboradores(ed_colabs_ext))
+                                ok_upd, msg_upd = actualizar_aporte_docente(
+                                    aporte_id=ap_id,
+                                    categoria=ed_cat,
+                                    subcategoria=ed_sub,
+                                    titulo_aporte=ed_tit,
+                                    descripcion=ed_desc,
+                                    periodo_academico=ed_periodo,
+                                    fecha_realizacion=ed_fecha.isoformat() if ed_fecha else None,
+                                    beneficiarios=int(ed_ben),
+                                    otros_docentes_colaboradores=colabs_ed_final,
+                                    soporte_url=nueva_url_ed,
+                                    tipo_soporte=nuevo_tipo_ed,
+                                )
+                                if ok_upd:
+                                    st.session_state["aporte_editando_id"] = None
+                                    st.toast(msg_upd, icon="✅")
+                                    st.rerun()
+                                else:
+                                    st.error(f"❌ {msg_upd}")

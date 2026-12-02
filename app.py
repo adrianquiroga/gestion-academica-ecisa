@@ -84,7 +84,7 @@ st.divider()
 # =============================================================================
 st.markdown("### 🧭 Módulos del Sistema")
 
-c1, c2, c3, c4, c5 = st.columns(5)
+c1, c2, c3, c4 = st.columns(4)
 
 with c1:
     with st.container(border=True):
@@ -92,7 +92,7 @@ with c1:
         st.caption("Fase 1 (Activo)")
         st.write(
             "Búsqueda de docentes, resoluciones UNAD, actualización de nivel de inglés (MCER), "
-            "títulos universitarios y aportes con soportes en Drive."
+            "títulos universitarios y aportes (7 categorías, subcategorías, colaboradores y soporte Drive/enlace)."
         )
         if st.button("📝 Ir a Registro Docente", use_container_width=True):
             navegar_a_modulo("1_registro")
@@ -125,21 +125,45 @@ with c4:
         st.caption("Fase 3 (Activo - 112 estudios ZCBC)")
         st.write(
             "Seguimiento de homologaciones y tiempos de respuesta por actor (Líder, Tutor, Programa), "
-            "Centro Regional y Tipo (`int`, `egr`, `ext`) al 23 de noviembre de 2026."
+            "Centro Regional y Tipo (`int`, `egr`, `ext`)."
         )
         if st.button("⚖️ Ver Homologaciones", use_container_width=True):
             navegar_a_modulo("4_homologaciones")
 
+c5, c6, c7 = st.columns(3)
+
 with c5:
     with st.container(border=True):
-        st.markdown("#### 🎯 5. Créditos ECISA")
-        st.caption("Nuevo (Proyectado vs 2026)")
+        st.markdown("#### 🎯 5. Créditos ECISA + Chat IA")
+        st.caption("Actualizado (Proyectado vs 2026 + Chat Analítico)")
         st.write(
             "Comparativo de créditos proyectados (`proy_zon`) vs realizados (`creditos`) en 2026 "
-            "con gráficas por programa (`pro_descripcion`) y CEAD (`nombrecead`)."
+            "con gráficas por programa/CEAD y **Chat Analítico actualizable por el Admin**."
         )
         if st.button("🎯 Ir a Créditos 2026", use_container_width=True):
             navegar_a_modulo("5_creditos")
+
+with c6:
+    with st.container(border=True):
+        st.markdown("#### 🏆 6. Tablero de Aportes")
+        st.caption("Nuevo (Control por Docente)")
+        st.write(
+            "Tablero de control de aportes de cada docente por categoría, subcategoría, fecha, "
+            "beneficiarios, colaboradores, cobertura de planta y descarga PDF/CSV."
+        )
+        if st.button("🏆 Ir a Tablero de Aportes", use_container_width=True):
+            navegar_a_modulo("6_tablero_aportes")
+
+with c7:
+    with st.container(border=True):
+        st.markdown("#### 📽️ 7. Presentación Ejecutiva")
+        st.caption("Nuevo (Resumen Integral + PDF Horizontal)")
+        st.write(
+            "Presentación interactiva por diapositivas con el resumen de todo el aplicativo "
+            "y descarga directa a **PDF formato presentación horizontal**."
+        )
+        if st.button("📽️ Abrir Presentación Ejecutiva", use_container_width=True):
+            navegar_a_modulo("7_presentacion")
 
 st.divider()
 st.caption(

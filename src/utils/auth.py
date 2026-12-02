@@ -29,6 +29,8 @@ MAPA_MODULOS_SISTEMA = {
     "3_matriculas": ("📈 3. Matrículas (2025-2026)", "📈 3. Matrículas", ROOT_PROJECT_DIR / "pages" / "3_Matriculas.py"),
     "4_homologaciones": ("🔄 4. Homologaciones", "🔄 4. Homolog.", ROOT_PROJECT_DIR / "pages" / "4_Homologaciones.py"),
     "5_creditos": ("🎯 5. Proyección Créditos ECISA", "🎯 5. Créditos", ROOT_PROJECT_DIR / "pages" / "5_Proyeccion_Creditos.py"),
+    "6_tablero_aportes": ("🏆 6. Tablero Aportes Docentes", "🏆 6. Aportes", ROOT_PROJECT_DIR / "pages" / "6_Tablero_Aportes.py"),
+    "7_presentacion": ("📽️ 7. Presentación Ejecutiva", "📽️ 7. Presentación", ROOT_PROJECT_DIR / "pages" / "7_Presentacion_Ejecutiva.py"),
 }
 
 
@@ -65,6 +67,10 @@ def _detectar_modulo_script_principal() -> str:
         mod_detectado = "4_homologaciones"
     elif "5_proyeccion" in nombre_arch:
         mod_detectado = "5_creditos"
+    elif "6_tablero" in nombre_arch:
+        mod_detectado = "6_tablero_aportes"
+    elif "7_presentacion" in nombre_arch:
+        mod_detectado = "7_presentacion"
 
     st.session_state["_modulo_script_raiz_fijo"] = mod_detectado
     return mod_detectado
@@ -340,12 +346,16 @@ def renderizar_barra_sesion_y_login(modulo_actual: Optional[str] = None) -> bool
     if not en_delegacion:
         mod_activo = st.session_state.get("modulo_navegacion_activo", "inicio")
 
-        # 1. BARRA DE NAVEGACIÓN SUPERIOR VISIBLE SIEMPRE (INCLUSO SI EL SIDEBAR ESTÁ COLAPSADO)
+        # 1. BARRA DE NAVEGACIÓN SUPERIOR VISIBLE SIEMPRE (2 FILAS LIMPIAS PARA 8 MÓDULOS + SALIR)
         with st.container(border=True):
-            cols_top = st.columns([1, 1.1, 1.1, 1.1, 1.1, 1.1, 0.9])
-            for idx_m, (clave_mod, (_, etiqueta_corta, _)) in enumerate(MAPA_MODULOS_SISTEMA.items()):
+            items_nav = list(MAPA_MODULOS_SISTEMA.items())
+            fila1_nav = items_nav[:5]
+            fila2_nav = items_nav[5:]
+
+            cols_r1 = st.columns(5)
+            for idx_m, (clave_mod, (_, etiqueta_corta, _)) in enumerate(fila1_nav):
                 es_activo = (clave_mod == mod_activo)
-                with cols_top[idx_m]:
+                with cols_r1[idx_m]:
                     if st.button(
                         etiqueta_corta,
                         key=f"btn_nav_top_{clave_mod}",
@@ -354,7 +364,19 @@ def renderizar_barra_sesion_y_login(modulo_actual: Optional[str] = None) -> bool
                     ):
                         navegar_a_modulo(clave_mod)
 
-            with cols_top[6]:
+            cols_r2 = st.columns([1.2, 1.2, 1.3, 1.3, 0.9])
+            for idx_m, (clave_mod, (_, etiqueta_corta, _)) in enumerate(fila2_nav):
+                es_activo = (clave_mod == mod_activo)
+                with cols_r2[idx_m]:
+                    if st.button(
+                        etiqueta_corta,
+                        key=f"btn_nav_top_{clave_mod}",
+                        type="primary" if es_activo else "secondary",
+                        use_container_width=True,
+                    ):
+                        navegar_a_modulo(clave_mod)
+
+            with cols_r2[4]:
                 if st.session_state.get("autenticado"):
                     if st.button("🚪 Salir", key="btn_logout_top", use_container_width=True, help="Cerrar sesión"):
                         cerrar_sesion()

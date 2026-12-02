@@ -30,10 +30,19 @@ from src.services.creditos_svc import (
     obtener_datos_creditos_ecisa,
     sincronizar_data_ecisa_a_supabase,
 )
+import src.services.chat_ecisa_svc as _chat_svc
 from src.services.pdf_svc import generar_pdf_informe_creditos_ecisa
 import src.utils.auth as _auth_mod
 
+importlib.reload(_chat_svc)
 importlib.reload(_auth_mod)
+PREGUNTAS_RAPIDAS_ECISA = _chat_svc.PREGUNTAS_RAPIDAS_ECISA
+fijar_analisis_oficial_ecisa = _chat_svc.fijar_analisis_oficial_ecisa
+guardar_config_chat_ecisa = _chat_svc.guardar_config_chat_ecisa
+obtener_api_key_gemini = _chat_svc.obtener_api_key_gemini
+obtener_config_chat_ecisa = _chat_svc.obtener_config_chat_ecisa
+responder_chat_creditos_ecisa = _chat_svc.responder_chat_creditos_ecisa
+es_admin = _auth_mod.es_admin
 renderizar_barra_sesion_y_login = _auth_mod.renderizar_barra_sesion_y_login
 
 st.set_page_config(
@@ -137,6 +146,9 @@ with f_prog:
 with f_snies:
     sel_snies = st.multiselect("Código SNIES", options=snies_unicos, placeholder="Todos")
 
+usuario_es_admin = es_admin()
+config_chat = obtener_config_chat_ecisa()
+
 resumen = calcular_resumenes_creditos(
     df=df_base,
     filtro_cead=sel_ceads if sel_ceads else None,
@@ -146,7 +158,10 @@ resumen = calcular_resumenes_creditos(
 
 with f_pdf:
     st.write("")
-    pdf_bytes = generar_pdf_informe_creditos_ecisa(resumen)
+    pdf_bytes = generar_pdf_informe_creditos_ecisa(
+        resumen,
+        analisis_oficial=str(config_chat.get("analisis_publicado") or ""),
+    )
     st.download_button(
         label="📥 Descargar Informe PDF",
         data=pdf_bytes,
@@ -368,3 +383,174 @@ with tab_t_cruce:
         }
     )
     st.dataframe(df_det_show, use_container_width=True, hide_index=True)
+
+
+st.divider()
+
+# =============================================================================
+# 6. CHAT ANALÍTICO DE PROYECCIÓN DE CRÉDITOS ECISA (ACTUALIZABLE POR ADMIN)
+# =============================================================================
+st.markdown("### 🤖 3. Chat Analítico de Proyección de Créditos ECISA")
+st.caption(
+    "Consulta y genera análisis automáticos sobre las gráficas actuales de **Proyección vs Ejecución de Créditos** "
+    "(CEADs, programas, códigos SNIES, brechas y planes de acción). "
+    "El administrador puede actualizar las notas de contexto, directrices y umbrales del chat en cualquier momento."
+)
+
+if "chat_creditos_historial" not in st.session_state:
+    st.session_state["chat_creditos_historial"] = []
+if "chat_gemini_key_sesion" not in st.session_state:
+    st.session_state["chat_gemini_key_sesion"] = ""
+
+analisis_oficial_actual = str(config_chat.get("analisis_publicado") or "").strip()
+if analisis_oficial_actual:
+    with st.expander("📌 Análisis Ejecutivo Oficial Fijado (incluido en el PDF y la Presentación)", expanded=False):
+        st.markdown(analisis_oficial_actual)
+        if config_chat.get("fecha_actualizacion"):
+            st.caption(f"Última actualización: `{config_chat.get('fecha_actualizacion')}`")
+
+# Panel de actualización exclusivo para Administrador
+if usuario_es_admin:
+    with st.expander("⚙️ Actualizar Configuración, Contexto e IA del Chat (Solo Admin)", expanded=False):
+        api_key_detectada = obtener_api_key_gemini(st.session_state.get("chat_gemini_key_sesion"))
+        if api_key_detectada:
+            st.success(f"🟢 **Motor IA Activo:** Gemini API (`{config_chat.get('modelo_ia', 'gemini-2.5-flash')}`) + respaldo analítico local.")
+        else:
+            st.info(
+                "🔵 **Modo actual:** Motor Analítico Local ECISA (100% gratuito, cifras exactas de las gráficas). "
+                "Opcionalmente agrega `GEMINI_API_KEY` en `.streamlit/secrets.toml` o abajo en esta sesión para activar respuestas con Gemini IA."
+            )
+
+        with st.form("form_config_chat_ecisa"):
+            inp_notas_ctx = st.text_area(
+                "📝 Notas de Contexto / Coyuntura del Periodo (el chat usará esto en todos los análisis)",
+                value=str(config_chat.get("notas_contexto") or ""),
+                height=90,
+            )
+            inp_instr_sys = st.text_area(
+                "🧭 Directrices / Instrucciones del Analista",
+                value=str(config_chat.get("instrucciones_sistema") or ""),
+                height=90,
+            )
+            cc1, cc2, cc3 = st.columns([1, 1, 1.3])
+            with cc1:
+                inp_u_crit = st.number_input(
+                    "🔴 Umbral Crítico (%)",
+                    min_value=10.0,
+                    max_value=99.0,
+                    value=float(config_chat.get("umbral_critico", 80.0)),
+                    step=1.0,
+                )
+            with cc2:
+                inp_u_meta = st.number_input(
+                    "🟢 Umbral Meta (%)",
+                    min_value=50.0,
+                    max_value=200.0,
+                    value=float(config_chat.get("umbral_meta", 100.0)),
+                    step=1.0,
+                )
+            with cc3:
+                modelos_disp = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro"]
+                mod_cur = str(config_chat.get("modelo_ia") or "gemini-2.5-flash")
+                if mod_cur not in modelos_disp:
+                    modelos_disp = [mod_cur] + modelos_disp
+                inp_modelo = st.selectbox("🤖 Modelo Gemini (cuando hay API Key)", options=modelos_disp, index=modelos_disp.index(mod_cur))
+
+            inp_key_sesion = st.text_input(
+                "🔑 GEMINI_API_KEY temporal de sesión (Opcional — no se guarda en BD)",
+                value=st.session_state.get("chat_gemini_key_sesion", ""),
+                type="password",
+                placeholder="Déjalo vacío si ya está en secrets.toml o si prefieres el Motor Analítico Local",
+            )
+            btn_guardar_cfg = st.form_submit_button("💾 Guardar y Actualizar Chat ECISA", type="primary", use_container_width=True)
+
+        if btn_guardar_cfg:
+            st.session_state["chat_gemini_key_sesion"] = inp_key_sesion.strip()
+            ok_cfg, msg_cfg = guardar_config_chat_ecisa(
+                {
+                    "notas_contexto": inp_notas_ctx.strip(),
+                    "instrucciones_sistema": inp_instr_sys.strip(),
+                    "umbral_critico": float(inp_u_crit),
+                    "umbral_meta": float(inp_u_meta),
+                    "modelo_ia": inp_modelo,
+                    "actualizado_por": str(st.session_state.get("usuario_login") or "admin"),
+                }
+            )
+            if ok_cfg:
+                st.success(f"✅ {msg_cfg}")
+                st.rerun()
+            else:
+                st.error(f"❌ {msg_cfg}")
+
+# Botones rápidos de análisis de gráficas
+st.markdown("**⚡ Consultas rápidas sobre las gráficas actuales:**")
+cols_q = st.columns(len(PREGUNTAS_RAPIDAS_ECISA))
+pregunta_disparada = None
+for idx_q, txt_q in enumerate(PREGUNTAS_RAPIDAS_ECISA):
+    etq_corta = [
+        "🏛️ Analizar CEADs",
+        "📚 Déficit Programas",
+        "🏆 Quiénes superan 100%",
+        "📊 Resumen Ejecutivo",
+        "🧭 Plan de Acción",
+    ][idx_q]
+    with cols_q[idx_q]:
+        if st.button(etq_corta, key=f"btn_quick_chat_{idx_q}", use_container_width=True):
+            pregunta_disparada = txt_q
+
+# Mostrar historial de conversación
+for idx_m, msg in enumerate(st.session_state["chat_creditos_historial"]):
+    rol_m = msg.get("role", "assistant")
+    with st.chat_message("user" if rol_m == "user" else "assistant"):
+        if rol_m != "user" and msg.get("modo"):
+            st.caption(f"⚙️ Generado por: **{msg['modo']}**")
+        st.markdown(msg.get("content", ""))
+        if msg.get("figura") is not None:
+            st.plotly_chart(msg["figura"], use_container_width=True, key=f"chat_fig_{idx_m}")
+
+# Acciones sobre el historial (Fijar análisis oficial + Limpiar)
+if st.session_state["chat_creditos_historial"]:
+    c_act1, c_act2, c_act3 = st.columns([1.8, 1.2, 1.5])
+    ultimas_resp = [m for m in st.session_state["chat_creditos_historial"] if m.get("role") == "assistant"]
+    if usuario_es_admin and ultimas_resp:
+        with c_act1:
+            if st.button("📌 Fijar última respuesta como Análisis Oficial (PDF y Presentación)", type="primary", use_container_width=True):
+                ok_fij, msg_fij = fijar_analisis_oficial_ecisa(
+                    ultimas_resp[-1].get("content", ""),
+                    usuario=str(st.session_state.get("usuario_login") or "admin"),
+                )
+                if ok_fij:
+                    st.success(f"✅ {msg_fij}")
+                    st.rerun()
+                else:
+                    st.error(f"❌ {msg_fij}")
+    with c_act2:
+        if st.button("🗑️ Limpiar conversación", use_container_width=True):
+            st.session_state["chat_creditos_historial"] = []
+            st.rerun()
+
+# Caja de entrada libre del chat
+pregunta_usuario = st.chat_input(
+    "Escribe tu consulta sobre las gráficas de Proyección de Créditos ECISA (ej: '¿Cómo va JAG?' o 'Analiza la brecha por programa')..."
+)
+pregunta_final = pregunta_disparada or pregunta_usuario
+
+if pregunta_final:
+    st.session_state["chat_creditos_historial"].append({"role": "user", "content": pregunta_final})
+    with st.spinner("Analizando gráficas y datos actuales de Proyección de Créditos ECISA..."):
+        resp_chat = responder_chat_creditos_ecisa(
+            pregunta=pregunta_final,
+            resumen=resumen,
+            config=config_chat,
+            historial=st.session_state["chat_creditos_historial"][:-1],
+            api_key_override=st.session_state.get("chat_gemini_key_sesion"),
+        )
+    st.session_state["chat_creditos_historial"].append(
+        {
+            "role": "assistant",
+            "content": resp_chat["texto"],
+            "modo": resp_chat["modo"],
+            "figura": resp_chat.get("figura"),
+        }
+    )
+    st.rerun()

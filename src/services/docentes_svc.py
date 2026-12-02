@@ -18,6 +18,7 @@ import streamlit as st
 from src.db.client import get_supabase_client
 
 RUTA_ESTADOS_LOCAL = Path(".streamlit/estados_docentes.json")
+RUTA_APORTES_EXT_LOCAL = Path(".streamlit/aportes_ext.json")
 
 RUTA_EXCEL_RESOLUCIONES_DEFECTO = (
     Path("datos_locales/Resoluciones Docentes.xlsx")
@@ -76,9 +77,60 @@ CATEGORIAS_APORTE = [
     "Investigación",
     "Innovación",
     "Internacionalización",
+    "Proyección Social",
+    "Inclusión",
     "Vida Académica",
     "Vida Universitaria",
 ]
+
+SUBCATEGORIAS_APORTE: Dict[str, List[str]] = {
+    "Investigación": [
+        "Grupo de Investigación",
+        "Generación de Nuevo Conocimiento",
+        "Proyectos de Investigación",
+        "Semilleros de Investigación",
+        "Ponencias / Eventos Científicos",
+        "Otro",
+    ],
+    "Innovación": [
+        "Producciones de Contenido Digital",
+        "Recursos Educativos / Innovación Pedagógica (OVA/RED)",
+        "Desarrollo Tecnológico / Software / Prototipos",
+        "Otro",
+    ],
+    "Internacionalización": [
+        "Productividad Internacional",
+        "Movilidad Académica",
+        "Clases Espejo / COIL / Redes Internacionales",
+        "Convenios Internacionales",
+        "Otro",
+    ],
+    "Proyección Social": [
+        "Actividades de Proyección Social",
+        "Convenios y Alianzas Territoriales",
+        "Educación Continua / Extensión",
+        "Otro",
+    ],
+    "Inclusión": [
+        "Actividades de Inclusión",
+        "Accesibilidad y Reducción de Barreras",
+        "Atención a Poblaciones Diversas",
+        "Otro",
+    ],
+    "Vida Académica": [
+        "CIPAS Territoriales",
+        "Estrategias de Retención y Permanencia",
+        "Dirección / Diseño de Cursos y Microcertificaciones",
+        "Asesoría / Jurado Trabajos de Grado",
+        "Otro",
+    ],
+    "Vida Universitaria": [
+        "Bienestar Institucional",
+        "Cultura y Deporte",
+        "Liderazgo y Participación Estudiantil",
+        "Otro",
+    ],
+}
 
 ESTADOS_DOCENTE = {
     "A": "Activo (A)",
@@ -231,6 +283,14 @@ def limpiar_cache_docentes() -> None:
     """Invalida las consultas en caché cuando se producen cambios en la base de datos."""
     listar_docentes_con_relaciones.clear()
     obtener_estadisticas_consolidadas.clear()
+    try:
+        listar_catalogo_docentes_activos.clear()
+    except Exception:
+        pass
+    try:
+        obtener_tablero_aportes_consolidado.clear()
+    except Exception:
+        pass
 
 
 # =============================================================================
@@ -1211,8 +1271,126 @@ def eliminar_estudio_docente(estudio_id: str) -> Tuple[bool, str]:
         return False, f"Error al eliminar estudio: {exc}"
 
 
+def _leer_aportes_ext_locales() -> Dict[str, Dict[str, Any]]:
+    if not RUTA_APORTES_EXT_LOCAL.exists():
+        return {}
+    try:
+        return json.loads(RUTA_APORTES_EXT_LOCAL.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _guardar_aporte_ext_local(aporte_id: str, datos_ext: Dict[str, Any]) -> None:
+    if not aporte_id:
+        return
+    try:
+        mapa = _leer_aportes_ext_locales()
+        mapa[str(aporte_id)] = datos_ext
+        RUTA_APORTES_EXT_LOCAL.parent.mkdir(parents=True, exist_ok=True)
+        RUTA_APORTES_EXT_LOCAL.write_text(json.dumps(mapa, indent=2, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _eliminar_aporte_ext_local(aporte_id: str) -> None:
+    if not aporte_id or not RUTA_APORTES_EXT_LOCAL.exists():
+        return
+    try:
+        mapa = _leer_aportes_ext_locales()
+        if str(aporte_id) in mapa:
+            del mapa[str(aporte_id)]
+            RUTA_APORTES_EXT_LOCAL.write_text(json.dumps(mapa, indent=2, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def validar_url_soporte(url: Optional[str]) -> Tuple[bool, str]:
+    """Valida que un enlace de soporte sea una URL HTTP/HTTPS bien formada."""
+    if not url or not str(url).strip():
+        return True, ""
+    txt = str(url).strip()
+    if not re.match(r"^https?://[^\s/$.?#].[^\s]*$", txt, flags=re.IGNORECASE):
+        return False, "El enlace del soporte debe comenzar con `https://` o `http://` y ser una URL válida."
+    return True, txt
+
+
+def parsear_colaboradores(raw: Any) -> List[str]:
+    """Convierte el campo `otros_docentes_colaboradores` en una lista limpia de colaboradores."""
+    if not raw:
+        return []
+    if isinstance(raw, list):
+        return [str(x).strip() for x in raw if str(x).strip()]
+    txt = str(raw).strip()
+    if not txt:
+        return []
+    if txt.startswith("["):
+        try:
+            arr = json.loads(txt)
+            if isinstance(arr, list):
+                return [str(x).strip() for x in arr if str(x).strip()]
+        except Exception:
+            pass
+    partes = re.split(r"[;\n]+", txt)
+    return [p.strip() for p in partes if p.strip()]
+
+
+def formatear_colaboradores(lista: Optional[List[str]]) -> Optional[str]:
+    """Une una lista de docentes colaboradores en texto limpio separado por '; '."""
+    if not lista:
+        return None
+    limpios: List[str] = []
+    vistos = set()
+    for item in lista:
+        txt = str(item).strip()
+        if txt and txt.lower() not in vistos:
+            vistos.add(txt.lower())
+            limpios.append(txt)
+    return "; ".join(limpios) if limpios else None
+
+
+def etiqueta_titulo_aporte(aporte: Dict[str, Any]) -> str:
+    """Retorna el título del aporte si existe, o usa la subcategoría / categoría como referencia."""
+    tit = str(aporte.get("titulo_aporte") or "").strip()
+    if tit:
+        return tit
+    sub = str(aporte.get("subcategoria") or "").strip()
+    if sub:
+        return sub
+    return "(Sin título)"
+
+
+def _enriquecer_aporte(aporte: Dict[str, Any], mapa_ext: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """Combina los datos de Supabase con el respaldo local de campos extendidos si faltan en BD."""
+    ap = dict(aporte)
+    ext_source = mapa_ext if mapa_ext is not None else _leer_aportes_ext_locales()
+    ap_id = str(ap.get("id") or "")
+    ext = ext_source.get(ap_id) or {}
+
+    for campo in [
+        "subcategoria",
+        "fecha_realizacion",
+        "beneficiarios",
+        "otros_docentes_colaboradores",
+        "tipo_soporte",
+    ]:
+        if ap.get(campo) is None and ext.get(campo) is not None:
+            ap[campo] = ext.get(campo)
+
+    if ap.get("beneficiarios") is not None:
+        try:
+            ap["beneficiarios"] = int(ap["beneficiarios"])
+        except Exception:
+            ap["beneficiarios"] = 0
+
+    if not ap.get("tipo_soporte"):
+        url = str(ap.get("soporte_url") or "")
+        ap["tipo_soporte"] = "drive" if "drive.google.com" in url.lower() else ("enlace" if url else "")
+
+    return ap
+
+
 def obtener_aportes_docente(docente_id: str) -> List[Dict[str, Any]]:
-    """Retorna la lista de aportes académicos de un docente."""
+    """Retorna la lista de aportes académicos de un docente enriquecida con campos extendidos."""
     client = get_supabase_client()
     if client is None or not docente_id:
         return []
@@ -1221,10 +1399,20 @@ def obtener_aportes_docente(docente_id: str) -> List[Dict[str, Any]]:
             client.table("docente_aportes")
             .select("*")
             .eq("docente_id", docente_id)
-            .order("periodo_academico", desc=True)
+            .order("fecha_registro", desc=True)
             .execute()
         )
-        return res.data or []
+        mapa_ext = _leer_aportes_ext_locales()
+        aportes = [_enriquecer_aporte(a, mapa_ext) for a in (res.data or [])]
+        aportes.sort(
+            key=lambda x: (
+                str(x.get("fecha_realizacion") or ""),
+                str(x.get("periodo_academico") or ""),
+                str(x.get("fecha_registro") or ""),
+            ),
+            reverse=True,
+        )
+        return aportes
     except Exception:
         return []
 
@@ -1232,12 +1420,17 @@ def obtener_aportes_docente(docente_id: str) -> List[Dict[str, Any]]:
 def agregar_aporte_docente(
     docente_id: str,
     categoria: str,
-    titulo_aporte: str,
-    descripcion: str,
-    periodo_academico: str,
+    titulo_aporte: str = "",
+    descripcion: str = "",
+    periodo_academico: str = "",
     soporte_url: Optional[str] = None,
+    subcategoria: Optional[str] = None,
+    fecha_realizacion: Optional[str] = None,
+    beneficiarios: Optional[int] = None,
+    otros_docentes_colaboradores: Optional[str] = None,
+    tipo_soporte: Optional[str] = None,
 ) -> Tuple[bool, str]:
-    """Inserta un nuevo aporte académico asociado a un docente."""
+    """Inserta un nuevo aporte académico asociado a un docente (soporta título en blanco y campos extendidos)."""
     client = get_supabase_client()
     if client is None:
         return False, "Cliente de Supabase no disponible."
@@ -1248,24 +1441,155 @@ def agregar_aporte_docente(
     if categoria not in CATEGORIAS_APORTE:
         return False, "Categoría de aporte inválida."
 
-    if not titulo_aporte.strip() or not periodo_academico.strip():
-        return False, "El título del aporte y el periodo académico son obligatorios."
+    if not periodo_academico or not periodo_academico.strip():
+        return False, "El periodo académico es obligatorio."
 
-    payload: Dict[str, Any] = {
+    ok_url, url_limpia = validar_url_soporte(soporte_url)
+    if not ok_url:
+        return False, url_limpia
+
+    fecha_str = str(fecha_realizacion).strip()[:10] if fecha_realizacion else None
+    ben_int: Optional[int] = None
+    if beneficiarios is not None and str(beneficiarios).strip() != "":
+        try:
+            ben_int = max(0, int(beneficiarios))
+        except Exception:
+            ben_int = 0
+
+    colabs_str = str(otros_docentes_colaboradores).strip() if otros_docentes_colaboradores else None
+    subcat_str = str(subcategoria).strip() if subcategoria else None
+    tipo_sop_final = tipo_soporte or (
+        "drive" if (url_limpia and "drive.google.com" in url_limpia.lower()) else ("enlace" if url_limpia else None)
+    )
+
+    payload_base: Dict[str, Any] = {
         "docente_id": docente_id,
         "categoria": categoria,
-        "titulo_aporte": titulo_aporte.strip(),
+        "titulo_aporte": (titulo_aporte or "").strip(),
         "descripcion": descripcion.strip() if descripcion else None,
         "periodo_academico": periodo_academico.strip(),
-        "soporte_url": soporte_url,
+        "soporte_url": url_limpia or None,
     }
+    datos_ext: Dict[str, Any] = {
+        "subcategoria": subcat_str,
+        "fecha_realizacion": fecha_str,
+        "beneficiarios": ben_int,
+        "otros_docentes_colaboradores": colabs_str,
+        "tipo_soporte": tipo_sop_final,
+    }
+    payload_completo = {**payload_base, **datos_ext}
 
     try:
-        client.table("docente_aportes").insert(payload).execute()
-        limpiar_cache_docentes()
-        return True, "Aporte registrado exitosamente."
+        try:
+            res = client.table("docente_aportes").insert(payload_completo).execute()
+            inserted = (res.data or [{}])[0]
+            if inserted.get("id"):
+                _guardar_aporte_ext_local(str(inserted["id"]), datos_ext)
+            limpiar_cache_docentes()
+            return True, "Aporte registrado exitosamente."
+        except Exception as exc_full:
+            err_txt = str(exc_full).lower()
+            if "docente_aportes_categoria_check" in err_txt or "check constraint" in err_txt:
+                return (
+                    False,
+                    "Supabase aún tiene la restricción anterior de categorías (5 categorías). "
+                    "Ejecuta el bloque actualizado de `docente_aportes` en `src/db/schema.sql` en tu SQL Editor de Supabase para habilitar las 7 categorías (incluyendo 'Inclusión' y 'Proyección Social').",
+                )
+            # Respaldo si las columnas nuevas aún no existen en Supabase
+            if any(col in err_txt for col in ["subcategoria", "fecha_realizacion", "beneficiarios", "otros_docentes_colaboradores", "tipo_soporte", "column"]):
+                res = client.table("docente_aportes").insert(payload_base).execute()
+                inserted = (res.data or [{}])[0]
+                if inserted.get("id"):
+                    _guardar_aporte_ext_local(str(inserted["id"]), datos_ext)
+                limpiar_cache_docentes()
+                return (
+                    True,
+                    "Aporte registrado (campos extendidos guardados con respaldo local; ejecuta `src/db/schema.sql` en Supabase para persistirlos en la nube).",
+                )
+            raise exc_full
     except Exception as exc:
         return False, f"Error al registrar aporte: {exc}"
+
+
+def actualizar_aporte_docente(
+    aporte_id: str,
+    categoria: str,
+    titulo_aporte: str = "",
+    descripcion: str = "",
+    periodo_academico: str = "",
+    soporte_url: Optional[str] = None,
+    subcategoria: Optional[str] = None,
+    fecha_realizacion: Optional[str] = None,
+    beneficiarios: Optional[int] = None,
+    otros_docentes_colaboradores: Optional[str] = None,
+    tipo_soporte: Optional[str] = None,
+) -> Tuple[bool, str]:
+    """Actualiza un aporte académico existente por su UUID."""
+    client = get_supabase_client()
+    if client is None:
+        return False, "Cliente de Supabase no disponible."
+    if not aporte_id:
+        return False, "ID de aporte inválido."
+    if categoria not in CATEGORIAS_APORTE:
+        return False, "Categoría de aporte inválida."
+    if not periodo_academico or not periodo_academico.strip():
+        return False, "El periodo académico es obligatorio."
+
+    ok_url, url_limpia = validar_url_soporte(soporte_url)
+    if not ok_url:
+        return False, url_limpia
+
+    fecha_str = str(fecha_realizacion).strip()[:10] if fecha_realizacion else None
+    ben_int: Optional[int] = None
+    if beneficiarios is not None and str(beneficiarios).strip() != "":
+        try:
+            ben_int = max(0, int(beneficiarios))
+        except Exception:
+            ben_int = 0
+
+    colabs_str = str(otros_docentes_colaboradores).strip() if otros_docentes_colaboradores else None
+    subcat_str = str(subcategoria).strip() if subcategoria else None
+    tipo_sop_final = tipo_soporte or (
+        "drive" if (url_limpia and "drive.google.com" in url_limpia.lower()) else ("enlace" if url_limpia else None)
+    )
+
+    payload_base: Dict[str, Any] = {
+        "categoria": categoria,
+        "titulo_aporte": (titulo_aporte or "").strip(),
+        "descripcion": descripcion.strip() if descripcion else None,
+        "periodo_academico": periodo_academico.strip(),
+        "soporte_url": url_limpia or None,
+    }
+    datos_ext: Dict[str, Any] = {
+        "subcategoria": subcat_str,
+        "fecha_realizacion": fecha_str,
+        "beneficiarios": ben_int,
+        "otros_docentes_colaboradores": colabs_str,
+        "tipo_soporte": tipo_sop_final,
+    }
+    payload_completo = {**payload_base, **datos_ext}
+
+    try:
+        try:
+            client.table("docente_aportes").update(payload_completo).eq("id", aporte_id).execute()
+            _guardar_aporte_ext_local(str(aporte_id), datos_ext)
+            limpiar_cache_docentes()
+            return True, "Aporte actualizado correctamente."
+        except Exception as exc_full:
+            err_txt = str(exc_full).lower()
+            if "docente_aportes_categoria_check" in err_txt or "check constraint" in err_txt:
+                return (
+                    False,
+                    "Ejecuta el bloque actualizado de `docente_aportes` en `src/db/schema.sql` en Supabase para habilitar las 7 categorías.",
+                )
+            if any(col in err_txt for col in ["subcategoria", "fecha_realizacion", "beneficiarios", "otros_docentes_colaboradores", "tipo_soporte", "column"]):
+                client.table("docente_aportes").update(payload_base).eq("id", aporte_id).execute()
+                _guardar_aporte_ext_local(str(aporte_id), datos_ext)
+                limpiar_cache_docentes()
+                return True, "Aporte actualizado (campos extendidos con respaldo local)."
+            raise exc_full
+    except Exception as exc:
+        return False, f"Error al actualizar aporte: {exc}"
 
 
 def eliminar_aporte_docente(aporte_id: str) -> Tuple[bool, str]:
@@ -1275,10 +1599,212 @@ def eliminar_aporte_docente(aporte_id: str) -> Tuple[bool, str]:
         return False, "Cliente de Supabase no disponible."
     try:
         client.table("docente_aportes").delete().eq("id", aporte_id).execute()
+        _eliminar_aporte_ext_local(str(aporte_id))
         limpiar_cache_docentes()
         return True, "Aporte eliminado correctamente."
     except Exception as exc:
         return False, f"Error al eliminar aporte: {exc}"
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def listar_catalogo_docentes_activos() -> List[Dict[str, str]]:
+    """Retorna catálogo liviano (id, documento, nombre_completo, centro_descripcion) de docentes para selectores."""
+    client = get_supabase_client()
+    if client is None:
+        return []
+    try:
+        res = (
+            client.table("docentes")
+            .select("id, documento, nombre_completo, centro_descripcion, programa_descripcion, estado")
+            .order("nombre_completo", desc=False)
+            .execute()
+        )
+        salida: List[Dict[str, str]] = []
+        for d in (res.data or []):
+            est = obtener_estado_efectivo_docente(d)
+            salida.append(
+                {
+                    "id": str(d.get("id") or ""),
+                    "documento": str(d.get("documento") or "").strip(),
+                    "nombre_completo": str(d.get("nombre_completo") or "").strip(),
+                    "centro_descripcion": str(d.get("centro_descripcion") or "").strip(),
+                    "programa_descripcion": str(d.get("programa_descripcion") or "").strip(),
+                    "estado": est,
+                    "etiqueta": f"{str(d.get('nombre_completo') or '').strip()} ({str(d.get('documento') or '').strip()})",
+                }
+            )
+        return salida
+    except Exception:
+        return []
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def obtener_tablero_aportes_consolidado(incluir_retirados: bool = False) -> Dict[str, Any]:
+    """
+    Construye las tablas consolidadas para el Tablero de Control de Aportes Docentes:
+    - `df_aportes`: 1 fila por aporte único (evita doble conteo institucional).
+    - `df_resumen_docentes`: 1 fila por docente con conteo como titular, como colaborador,
+      total participaciones, beneficiarios y categorías cubiertas.
+    """
+    client = get_supabase_client()
+    vacio = {
+        "df_aportes": pd.DataFrame(),
+        "df_resumen_docentes": pd.DataFrame(),
+        "total_docentes_planta": 0,
+    }
+    if client is None:
+        return vacio
+
+    try:
+        res_doc = client.table("docentes").select("*").order("nombre_completo", desc=False).execute()
+        docentes_raw = res_doc.data or []
+        docentes_mapa: Dict[str, Dict[str, Any]] = {}
+        docentes_por_doc: Dict[str, Dict[str, Any]] = {}
+        docentes_por_nombre: Dict[str, Dict[str, Any]] = {}
+
+        for d in docentes_raw:
+            est = obtener_estado_efectivo_docente(d)
+            d["estado"] = est
+            if not incluir_retirados and est == "R":
+                continue
+            d_id = str(d.get("id") or "")
+            doc_num = str(d.get("documento") or "").strip()
+            nom_up = str(d.get("nombre_completo") or "").strip().upper()
+            docentes_mapa[d_id] = d
+            if doc_num:
+                docentes_por_doc[doc_num] = d
+            if nom_up:
+                docentes_por_nombre[nom_up] = d
+
+        res_apo = client.table("docente_aportes").select("*").order("fecha_registro", desc=True).execute()
+        mapa_ext = _leer_aportes_ext_locales()
+        aportes_raw = [_enriquecer_aporte(a, mapa_ext) for a in (res_apo.data or [])]
+
+        filas_aportes: List[Dict[str, Any]] = []
+        stats_doc: Dict[str, Dict[str, Any]] = {}
+        for d_id, d in docentes_mapa.items():
+            stats_doc[d_id] = {
+                "docente_id": d_id,
+                "documento": str(d.get("documento") or ""),
+                "nombre_completo": str(d.get("nombre_completo") or ""),
+                "estado": d.get("estado", "A"),
+                "centro": str(d.get("centro_descripcion") or "Sin especificar"),
+                "programa": str(d.get("programa_descripcion") or "Sin especificar"),
+                "modalidad": str(d.get("modalidad") or "Sin especificar"),
+                "aportes_titular": 0,
+                "aportes_colaborador": 0,
+                "beneficiarios_titular": 0,
+                "con_soporte": 0,
+                "categorias": set(),
+                "subcategorias": set(),
+            }
+
+        for a in aportes_raw:
+            d_id = str(a.get("docente_id") or "")
+            if d_id not in docentes_mapa:
+                continue
+            doc_info = docentes_mapa[d_id]
+            colabs_lista = parsear_colaboradores(a.get("otros_docentes_colaboradores"))
+            colabs_ids: List[str] = []
+            for colab_txt in colabs_lista:
+                m_doc = re.search(r"\((\d+)\)", colab_txt)
+                matched = None
+                if m_doc and m_doc.group(1) in docentes_por_doc:
+                    matched = docentes_por_doc[m_doc.group(1)]
+                else:
+                    limpio_up = re.sub(r"\s*\([^)]*\)\s*", "", colab_txt).strip().upper()
+                    matched = docentes_por_nombre.get(limpio_up)
+                if matched and str(matched.get("id")) != d_id:
+                    cid = str(matched.get("id"))
+                    if cid not in colabs_ids:
+                        colabs_ids.append(cid)
+
+            ben_val = int(a.get("beneficiarios") or 0)
+            sop_url = str(a.get("soporte_url") or "").strip()
+            tiene_sop = bool(sop_url)
+            cat = str(a.get("categoria") or "Sin categoría")
+            subcat = str(a.get("subcategoria") or "Sin subcategoría")
+            f_real = str(a.get("fecha_realizacion") or "")[:10]
+            if not f_real:
+                f_real = str(a.get("fecha_registro") or "")[:10]
+
+            filas_aportes.append(
+                {
+                    "id": str(a.get("id") or ""),
+                    "docente_id": d_id,
+                    "documento": str(doc_info.get("documento") or ""),
+                    "docente": str(doc_info.get("nombre_completo") or ""),
+                    "centro": str(doc_info.get("centro_descripcion") or "Sin especificar"),
+                    "programa": str(doc_info.get("programa_descripcion") or "Sin especificar"),
+                    "categoria": cat,
+                    "subcategoria": subcat,
+                    "titulo_aporte": str(a.get("titulo_aporte") or "").strip(),
+                    "titulo_visible": etiqueta_titulo_aporte(a),
+                    "descripcion": str(a.get("descripcion") or "").strip(),
+                    "periodo_academico": str(a.get("periodo_academico") or "").strip(),
+                    "fecha_realizacion": f_real,
+                    "beneficiarios": ben_val,
+                    "otros_docentes_colaboradores": "; ".join(colabs_lista),
+                    "num_colaboradores": len(colabs_lista),
+                    "colaboradores_ids": colabs_ids,
+                    "soporte_url": sop_url,
+                    "tipo_soporte": str(a.get("tipo_soporte") or ""),
+                    "tiene_soporte": tiene_sop,
+                }
+            )
+
+            # Acumular al docente titular
+            st_t = stats_doc[d_id]
+            st_t["aportes_titular"] += 1
+            st_t["beneficiarios_titular"] += ben_val
+            if tiene_sop:
+                st_t["con_soporte"] += 1
+            st_t["categorias"].add(cat)
+            st_t["subcategorias"].add(subcat)
+
+            # Acumular participación a colaboradores internos
+            for cid in colabs_ids:
+                if cid in stats_doc:
+                    stats_doc[cid]["aportes_colaborador"] += 1
+                    stats_doc[cid]["categorias"].add(cat)
+
+        filas_resumen = []
+        for st_d in stats_doc.values():
+            tot_part = st_d["aportes_titular"] + st_d["aportes_colaborador"]
+            filas_resumen.append(
+                {
+                    "docente_id": st_d["docente_id"],
+                    "documento": st_d["documento"],
+                    "nombre_completo": st_d["nombre_completo"],
+                    "estado": st_d["estado"],
+                    "centro": st_d["centro"],
+                    "programa": st_d["programa"],
+                    "modalidad": st_d["modalidad"],
+                    "aportes_titular": st_d["aportes_titular"],
+                    "aportes_colaborador": st_d["aportes_colaborador"],
+                    "total_participaciones": tot_part,
+                    "beneficiarios_titular": st_d["beneficiarios_titular"],
+                    "con_soporte": st_d["con_soporte"],
+                    "tiene_aportes": tot_part > 0,
+                    "categorias_str": ", ".join(sorted(st_d["categorias"])) if st_d["categorias"] else "-",
+                }
+            )
+
+        df_aportes = pd.DataFrame(filas_aportes)
+        df_resumen = pd.DataFrame(filas_resumen)
+        if not df_resumen.empty:
+            df_resumen = df_resumen.sort_values(
+                by=["total_participaciones", "aportes_titular", "nombre_completo"],
+                ascending=[False, False, True],
+            ).reset_index(drop=True)
+
+        return {
+            "df_aportes": df_aportes,
+            "df_resumen_docentes": df_resumen,
+            "total_docentes_planta": len(docentes_mapa),
+        }
+    except Exception:
+        return vacio
 
 
 # =============================================================================
@@ -1341,11 +1867,16 @@ def listar_docentes_con_relaciones(
         res = query.execute()
         docentes: List[Dict[str, Any]] = res.data or []
 
+        mapa_ext_aportes = _leer_aportes_ext_locales()
         for d in docentes:
             d["estado"] = obtener_estado_efectivo_docente(d)
             d["vigencia_contrato"] = etiqueta_vigencia_contrato(d)
             d["docente_estudios"] = consolidar_estudios_docente(d, d.get("docente_estudios"))
             d["resumen_titulos"] = resumir_titulos_por_nivel(d, d["docente_estudios"])
+            d["docente_aportes"] = [
+                _enriquecer_aporte(a, mapa_ext_aportes)
+                for a in (d.get("docente_aportes") or [])
+            ]
 
         if filtro_estado and filtro_estado not in {"Todos", "Todas"}:
             if filtro_estado == "VIGENTES":
