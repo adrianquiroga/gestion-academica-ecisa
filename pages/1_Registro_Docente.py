@@ -41,14 +41,18 @@ MODALIDADES_VINCULACION = _doc_svc.MODALIDADES_VINCULACION
 NIVELES_FORMACION = _doc_svc.NIVELES_FORMACION
 NIVELES_FORMACION_MAXIMO = _doc_svc.NIVELES_FORMACION_MAXIMO
 NIVELES_INGLES = _doc_svc.NIVELES_INGLES
+TIPOS_DIPLOMADO_MOOC = _doc_svc.TIPOS_DIPLOMADO_MOOC
 RUTA_EXCEL_INGLES_RESPUESTAS_DEFECTO = _doc_svc.RUTA_EXCEL_INGLES_RESPUESTAS_DEFECTO
 RUTA_EXCEL_RESOLUCIONES_DEFECTO = _doc_svc.RUTA_EXCEL_RESOLUCIONES_DEFECTO
 actualizar_aporte_docente = _doc_svc.actualizar_aporte_docente
+actualizar_diplomado_mooc_docente = _doc_svc.actualizar_diplomado_mooc_docente
 agregar_aporte_docente = _doc_svc.agregar_aporte_docente
+agregar_diplomado_mooc_docente = _doc_svc.agregar_diplomado_mooc_docente
 agregar_estudio_docente = _doc_svc.agregar_estudio_docente
 actualizar_estados_por_fecha_termina = _doc_svc.actualizar_estados_por_fecha_termina
 buscar_docente = _doc_svc.buscar_docente
 eliminar_aporte_docente = _doc_svc.eliminar_aporte_docente
+eliminar_diplomado_mooc_docente = _doc_svc.eliminar_diplomado_mooc_docente
 eliminar_estudio_docente = _doc_svc.eliminar_estudio_docente
 etiqueta_estado_docente = _doc_svc.etiqueta_estado_docente
 etiqueta_titulo_aporte = _doc_svc.etiqueta_titulo_aporte
@@ -61,6 +65,7 @@ listar_catalogo_docentes_activos = _doc_svc.listar_catalogo_docentes_activos
 normalizar_estado_docente = _doc_svc.normalizar_estado_docente
 consolidar_estudios_docente = _doc_svc.consolidar_estudios_docente
 obtener_aportes_docente = _doc_svc.obtener_aportes_docente
+obtener_diplomados_mooc_docente = _doc_svc.obtener_diplomados_mooc_docente
 obtener_estado_efectivo_docente = _doc_svc.obtener_estado_efectivo_docente
 obtener_estudios_docente = _doc_svc.obtener_estudios_docente
 parsear_colaboradores = _doc_svc.parsear_colaboradores
@@ -98,7 +103,7 @@ if usuario_es_admin:
 else:
     st.markdown(
         "Bienvenido(a) a tu portal docente. Aquí puedes actualizar tu **nivel de inglés, adjuntar tus certificados en Google Drive**, "
-        "registrar tus **títulos académicos y aportes**, y **cambiar tu contraseña de acceso**."
+        "registrar tus **títulos académicos, diplomados o cursos MOOC y aportes**, y **cambiar tu contraseña de acceso**."
     )
 
 ok_db, msg_db = verificar_configuracion_supabase()
@@ -550,6 +555,7 @@ if not docente_actual or not docente_actual.get("id"):
 docente_id = docente_actual["id"]
 documento_docente = docente_actual["documento"]
 estudios_actuales = consolidar_estudios_docente(docente_actual, obtener_estudios_docente(docente_id))
+diplomados_actuales = obtener_diplomados_mooc_docente(docente_id)
 aportes_actuales = obtener_aportes_docente(docente_id)
 
 col_resumen, col_pdf_rapido = st.columns([3.2, 1])
@@ -561,13 +567,14 @@ with col_resumen:
         f"**Centro:** `{docente_actual.get('centro_descripcion') or 'N/A'}` | "
         f"**Resolución:** `{docente_actual.get('resolucion_numero') or 'S/N'}` | "
         f"**Inglés:** `{docente_actual.get('nivel_ingles')}` | "
-        f"**Títulos:** `{len(estudios_actuales)}` | **Aportes:** `{len(aportes_actuales)}`"
+        f"**Títulos:** `{len(estudios_actuales)}` | **Diplomados/MOOC:** `{len(diplomados_actuales)}` | **Aportes:** `{len(aportes_actuales)}`"
     )
 with col_pdf_rapido:
     pdf_bytes_individual = generar_pdf_ficha_docente(
         docente=docente_actual,
         estudios=estudios_actuales,
         aportes=aportes_actuales,
+        diplomados_mooc=diplomados_actuales,
     )
     st.download_button(
         label="📄 Descargar Ficha en PDF",
@@ -577,10 +584,11 @@ with col_pdf_rapido:
         use_container_width=True,
     )
 
-tab_estudios, tab_aportes = st.tabs(
+tab_estudios, tab_diplomados, tab_aportes = st.tabs(
     [
         f"🎓 3. Formación Académica / Títulos ({len(estudios_actuales)})",
-        f"🚀 4. Aportes Académicos e Institucionales ({len(aportes_actuales)})",
+        f"📜 4. Diplomados y Cursos MOOC ({len(diplomados_actuales)})",
+        f"🚀 5. Aportes Académicos e Institucionales ({len(aportes_actuales)})",
     ]
 )
 
@@ -646,7 +654,146 @@ with tab_estudios:
                                 st.error(msg_del)
 
 # -----------------------------------------------------------------------------
-# PESTAÑA 4: APORTES ACADÉMICOS E INSTITUCIONALES (SUBCARPETA POR DOCENTE EN DRIVE O ENLACE)
+# PESTAÑA 4: DIPLOMADOS Y CURSOS MOOC REALIZADOS
+# -----------------------------------------------------------------------------
+with tab_diplomados:
+    col_form_dip, col_list_dip = st.columns([1.15, 1.85])
+
+    with col_form_dip:
+        with st.container(border=True):
+            st.markdown("##### ➕ Registrar Diplomado o Curso MOOC")
+            st.caption(
+                "Registra los diplomados y cursos MOOC realizados por el docente. "
+                "El enlace del soporte es opcional."
+            )
+            with st.form("form_nuevo_diplomado_mooc", clear_on_submit=True):
+                dip_tipo = st.radio(
+                    "Tipo de Formación *",
+                    options=TIPOS_DIPLOMADO_MOOC,
+                    horizontal=True,
+                )
+                dip_nombre = st.text_input(
+                    "Nombre del Diplomado o Curso MOOC *",
+                    placeholder="Ej: Diplomado en e-Mediador en AVA / MOOC Inteligencia Artificial en Salud",
+                )
+                dip_fecha = st.date_input(
+                    "Fecha de realización *",
+                    value=date.today(),
+                    format="DD/MM/YYYY",
+                )
+                dip_enlace = st.text_input(
+                    "Enlace del soporte (Opcional)",
+                    value="",
+                    placeholder="https://drive.google.com/... o enlace del certificado",
+                    help="Opcional. Pega una URL válida que inicie con https:// o http://.",
+                )
+                btn_add_dip = st.form_submit_button(
+                    "➕ Registrar Diplomado / MOOC",
+                    type="primary",
+                    use_container_width=True,
+                )
+
+            if btn_add_dip:
+                if not dip_nombre.strip():
+                    st.error("El nombre del diplomado o curso MOOC es obligatorio.")
+                else:
+                    ok_dip, msg_dip = agregar_diplomado_mooc_docente(
+                        docente_id=docente_id,
+                        nombre=dip_nombre,
+                        fecha_realizacion=dip_fecha.isoformat() if dip_fecha else date.today().isoformat(),
+                        soporte_url=dip_enlace.strip() or None,
+                        tipo=dip_tipo,
+                    )
+                    if ok_dip:
+                        st.toast(msg_dip, icon="📜")
+                        st.rerun()
+                    else:
+                        st.error(f"❌ {msg_dip}")
+
+    with col_list_dip:
+        st.markdown("##### 📜 Diplomados y Cursos MOOC Registrados")
+        if not diplomados_actuales:
+            st.info("Aún no hay diplomados ni cursos MOOC registrados para este docente.")
+        else:
+            id_dip_editando = st.session_state.get("diplomado_editando_id")
+            for dip in diplomados_actuales:
+                dip_id = str(dip.get("id") or "")
+                tipo_d = dip.get("tipo") or "Diplomado"
+                nom_d = dip.get("nombre") or "-"
+                fecha_d = str(dip.get("fecha_realizacion") or "-")[:10]
+                url_d = str(dip.get("soporte_url") or "").strip()
+
+                with st.container(border=True):
+                    c_dinfo, c_dlink, c_dedit, c_ddel = st.columns([3.0, 1.2, 0.55, 0.55])
+                    with c_dinfo:
+                        st.markdown(f"**[{tipo_d}]** {nom_d}")
+                        st.caption(f"📅 Fecha: `{fecha_d}`")
+                    with c_dlink:
+                        if url_d:
+                            etq_d = "📂 Ver Soporte" if "drive.google.com" in url_d.lower() else "🔗 Abrir Soporte"
+                            st.link_button(etq_d, url=url_d, use_container_width=True)
+                        else:
+                            st.caption("Sin soporte")
+                    with c_dedit:
+                        if st.button("✏️", key=f"edit_dip_{dip_id}", help="Editar este diplomado / MOOC", use_container_width=True):
+                            st.session_state["diplomado_editando_id"] = None if id_dip_editando == dip_id else dip_id
+                            st.rerun()
+                    with c_ddel:
+                        if st.button("🗑️", key=f"del_dip_{dip_id}", help="Eliminar este diplomado / MOOC", use_container_width=True):
+                            ok_del_d, msg_del_d = eliminar_diplomado_mooc_docente(dip_id, docente_id)
+                            if ok_del_d:
+                                if st.session_state.get("diplomado_editando_id") == dip_id:
+                                    st.session_state["diplomado_editando_id"] = None
+                                st.toast(msg_del_d, icon="🗑️")
+                                st.rerun()
+                            else:
+                                st.error(msg_del_d)
+
+                    if id_dip_editando == dip_id:
+                        st.divider()
+                        st.markdown("###### ✏️ Editando Diplomado / Curso MOOC")
+                        try:
+                            f_dip_init = date.fromisoformat(fecha_d) if fecha_d and fecha_d != "-" else date.today()
+                        except Exception:
+                            f_dip_init = date.today()
+                        idx_tipo_ed = TIPOS_DIPLOMADO_MOOC.index(tipo_d) if tipo_d in TIPOS_DIPLOMADO_MOOC else 0
+                        with st.form(f"form_editar_dip_{dip_id}"):
+                            ed_dip_tipo = st.radio(
+                                "Tipo de Formación *",
+                                options=TIPOS_DIPLOMADO_MOOC,
+                                index=idx_tipo_ed,
+                                horizontal=True,
+                            )
+                            ed_dip_nom = st.text_input("Nombre del Diplomado o Curso MOOC *", value=nom_d)
+                            ed_dip_fecha = st.date_input("Fecha de realización *", value=f_dip_init, format="DD/MM/YYYY")
+                            ed_dip_url = st.text_input("Enlace del soporte (Opcional)", value=url_d, placeholder="https://...")
+                            bd_save, bd_cancel = st.columns(2)
+                            with bd_save:
+                                btn_save_dip = st.form_submit_button("💾 Guardar Cambios", type="primary", use_container_width=True)
+                            with bd_cancel:
+                                btn_cancel_dip = st.form_submit_button("Cancelar", use_container_width=True)
+
+                        if btn_cancel_dip:
+                            st.session_state["diplomado_editando_id"] = None
+                            st.rerun()
+                        if btn_save_dip:
+                            ok_up_d, msg_up_d = actualizar_diplomado_mooc_docente(
+                                registro_id=dip_id,
+                                docente_id=docente_id,
+                                nombre=ed_dip_nom,
+                                fecha_realizacion=ed_dip_fecha.isoformat() if ed_dip_fecha else date.today().isoformat(),
+                                soporte_url=ed_dip_url.strip() or None,
+                                tipo=ed_dip_tipo,
+                            )
+                            if ok_up_d:
+                                st.session_state["diplomado_editando_id"] = None
+                                st.toast(msg_up_d, icon="✅")
+                                st.rerun()
+                            else:
+                                st.error(f"❌ {msg_up_d}")
+
+# -----------------------------------------------------------------------------
+# PESTAÑA 5: APORTES ACADÉMICOS E INSTITUCIONALES (SUBCARPETA POR DOCENTE EN DRIVE O ENLACE)
 # -----------------------------------------------------------------------------
 with tab_aportes:
     nombre_subcarpeta_docente = f"{documento_docente} - {docente_actual.get('nombre_completo', 'Docente').strip()}"

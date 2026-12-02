@@ -150,6 +150,22 @@ CREATE INDEX IF NOT EXISTS idx_docente_estudios_docente_id ON public.docente_est
 CREATE INDEX IF NOT EXISTS idx_docente_estudios_nivel ON public.docente_estudios (nivel_formacion);
 
 
+-- 2B. Tabla de Diplomados y Cursos MOOC realizados por Docentes (Relación 1 a N con docentes)
+CREATE TABLE IF NOT EXISTS public.docente_diplomados_mooc (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    docente_id UUID NOT NULL REFERENCES public.docentes(id) ON DELETE CASCADE,
+    tipo TEXT NOT NULL DEFAULT 'Diplomado'
+        CHECK (tipo IN ('Diplomado', 'Curso MOOC')),
+    nombre TEXT NOT NULL,
+    fecha_realizacion DATE NOT NULL,
+    soporte_url TEXT,
+    fecha_registro TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_docente_diplomados_docente_id ON public.docente_diplomados_mooc (docente_id);
+CREATE INDEX IF NOT EXISTS idx_docente_diplomados_fecha ON public.docente_diplomados_mooc (fecha_realizacion);
+
+
 -- 3. Tabla de Aportes Académicos de Docentes (Relación 1 a N con docentes)
 CREATE TABLE IF NOT EXISTS public.docente_aportes (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

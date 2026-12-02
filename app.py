@@ -92,7 +92,7 @@ with c1:
         st.caption("Fase 1 (Activo)")
         st.write(
             "Búsqueda de docentes, resoluciones UNAD, actualización de nivel de inglés (MCER), "
-            "títulos universitarios y aportes (7 categorías, subcategorías, colaboradores y soporte Drive/enlace)."
+            "títulos universitarios, **diplomados y cursos MOOC** y aportes con soporte Drive/enlace."
         )
         if st.button("📝 Ir a Registro Docente", use_container_width=True):
             navegar_a_modulo("1_registro")
@@ -110,11 +110,11 @@ with c2:
 
 with c3:
     with st.container(border=True):
-        st.markdown("#### 📈 3. Matrículas")
-        st.caption("Fase 2 (Activo - 15.473 actas)")
+        st.markdown("#### 📈 3. Matrículas + Chat IA")
+        st.caption("Fase 2 (Activo - 15.473 actas + Chat)")
         st.write(
             "Analítica comparativa de Actas de Matrícula 2025 y 2026 por periodo, centro, "
-            "programa, condición (Antiguos/Nuevos) y estrato."
+            "programa, condición, estrato y **Chat Analítico de Matrículas**."
         )
         if st.button("🗂️ Ir a Matrículas 2025-2026", use_container_width=True):
             navegar_a_modulo("3_matriculas")

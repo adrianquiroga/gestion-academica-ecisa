@@ -2,6 +2,10 @@
 .streamlit/secrets.toml
 .streamlit/claves_docentes.json
 .streamlit/estados_docentes.json
+.streamlit/aportes_ext.json
+.streamlit/diplomados_mooc.json
+.streamlit/chat_ecisa_config.json
+.streamlit/chat_matriculas_config.json
 Clave.txt
 
 # Archivos Excel y datos sensibles locales (Ya sincronizados en Supabase)

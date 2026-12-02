@@ -21,6 +21,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 from src.db.client import verificar_configuracion_supabase
+import src.services.chat_matriculas_svc as _chat_mat_svc
 from src.services.matriculas_svc import (
     consultar_matriculas_paginadas,
     detectar_archivos_actas_locales,
@@ -32,8 +33,16 @@ from src.services.pdf_svc import generar_pdf_informe_matriculas
 import src.utils.auth as _auth_mod
 
 importlib.reload(_auth_mod)
+importlib.reload(_chat_mat_svc)
 es_admin = _auth_mod.es_admin
 renderizar_barra_sesion_y_login = _auth_mod.renderizar_barra_sesion_y_login
+
+PREGUNTAS_RAPIDAS_MATRICULAS = _chat_mat_svc.PREGUNTAS_RAPIDAS_MATRICULAS
+fijar_analisis_oficial_matriculas = _chat_mat_svc.fijar_analisis_oficial_matriculas
+guardar_config_chat_matriculas = _chat_mat_svc.guardar_config_chat_matriculas
+obtener_api_key_gemini = _chat_mat_svc.obtener_api_key_gemini
+obtener_config_chat_matriculas = _chat_mat_svc.obtener_config_chat_matriculas
+responder_chat_matriculas_ecisa = _chat_mat_svc.responder_chat_matriculas_ecisa
 
 st.set_page_config(
     page_title="Módulo de Matrículas 2025-2026",
@@ -150,12 +159,15 @@ with col_filtro_global:
     )
 
 stats = obtener_estadisticas_matriculas(filtro_anio=filtro_anio_kpi)
+stats_todos = stats if filtro_anio_kpi == "Todos" else obtener_estadisticas_matriculas(filtro_anio="Todos")
+config_chat_mat = obtener_config_chat_matriculas()
 
 with col_pdf_global:
     st.write("")
     pdf_matriculas_bytes = generar_pdf_informe_matriculas(
         stats=stats,
         filtro_anio=filtro_anio_kpi,
+        analisis_oficial=str(config_chat_mat.get("analisis_publicado") or ""),
     )
     st.download_button(
         label="📥 Descargar Informe Matrículas (PDF)",
@@ -271,6 +283,156 @@ with g5:
     )
     fig_est.update_layout(showlegend=False, height=300, margin=dict(t=45, b=20, l=20, r=20))
     st.plotly_chart(fig_est, use_container_width=True)
+
+st.divider()
+
+# =============================================================================
+# 2B. CHAT ANALÍTICO DE MATRÍCULAS 2025-2026 (ACTUALIZABLE POR ADMIN)
+# =============================================================================
+st.markdown("### 🤖 Chat Analítico de Matrículas (2025–2026)")
+st.caption(
+    "Consulta y analiza en lenguaje natural las cifras exactas y gráficas de **Matrículas 2025 y 2026** "
+    "(comparativo interanual, centros regionales, programas, periodos, nuevos vs antiguos, estrato y sexo). "
+    "El administrador puede actualizar el contexto e IA del chat o fijar un análisis oficial para el PDF."
+)
+
+if "chat_matriculas_historial" not in st.session_state:
+    st.session_state["chat_matriculas_historial"] = []
+if "chat_gemini_key_sesion" not in st.session_state:
+    st.session_state["chat_gemini_key_sesion"] = ""
+
+analisis_mat_oficial = str(config_chat_mat.get("analisis_publicado") or "").strip()
+if analisis_mat_oficial:
+    with st.expander("📌 Análisis Ejecutivo Oficial de Matrículas Fijado (incluido en el PDF)", expanded=False):
+        st.markdown(analisis_mat_oficial)
+        if config_chat_mat.get("fecha_actualizacion"):
+            st.caption(f"Última actualización: `{config_chat_mat.get('fecha_actualizacion')}`")
+
+if usuario_es_admin:
+    with st.expander("⚙️ Configurar Contexto e IA del Chat de Matrículas (Solo Admin)", expanded=False):
+        api_key_mat_det = obtener_api_key_gemini(st.session_state.get("chat_gemini_key_sesion"))
+        if api_key_mat_det:
+            st.success(f"🟢 **Motor IA Activo:** Gemini API (`{config_chat_mat.get('modelo_ia', 'gemini-2.5-flash')}`) + respaldo analítico local.")
+        else:
+            st.info(
+                "🔵 **Modo actual:** Motor Analítico Local ECISA (100% gratuito, cifras exactas de las gráficas). "
+                "Opcionalmente agrega `GEMINI_API_KEY` en Secrets de Streamlit Cloud o abajo en esta sesión para activar Gemini IA."
+            )
+
+        with st.form("form_config_chat_matriculas"):
+            inp_mat_notas = st.text_area(
+                "📝 Notas de Contexto / Coyuntura de Matrículas (usadas en los análisis)",
+                value=str(config_chat_mat.get("notas_contexto") or ""),
+                height=85,
+            )
+            inp_mat_instr = st.text_area(
+                "🧭 Directrices / Instrucciones del Analista",
+                value=str(config_chat_mat.get("instrucciones_sistema") or ""),
+                height=85,
+            )
+            cm1, cm2 = st.columns([1.2, 1.8])
+            with cm1:
+                modelos_mat = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro"]
+                mod_mat_cur = str(config_chat_mat.get("modelo_ia") or "gemini-2.5-flash")
+                if mod_mat_cur not in modelos_mat:
+                    modelos_mat = [mod_mat_cur] + modelos_mat
+                inp_mat_modelo = st.selectbox("🤖 Modelo Gemini (cuando hay API Key)", options=modelos_mat, index=modelos_mat.index(mod_mat_cur))
+            with cm2:
+                inp_mat_key = st.text_input(
+                    "🔑 GEMINI_API_KEY temporal de sesión (Opcional — no se guarda en BD)",
+                    value=st.session_state.get("chat_gemini_key_sesion", ""),
+                    type="password",
+                    placeholder="Déjalo vacío si ya está en Secrets o si prefieres el Motor Analítico Local",
+                )
+            btn_save_chat_mat = st.form_submit_button("💾 Guardar Configuración del Chat de Matrículas", type="primary", use_container_width=True)
+
+        if btn_save_chat_mat:
+            st.session_state["chat_gemini_key_sesion"] = inp_mat_key.strip()
+            ok_cm, msg_cm = guardar_config_chat_matriculas(
+                {
+                    "notas_contexto": inp_mat_notas.strip(),
+                    "instrucciones_sistema": inp_mat_instr.strip(),
+                    "modelo_ia": inp_mat_modelo,
+                    "actualizado_por": str(st.session_state.get("usuario_login") or "admin"),
+                }
+            )
+            if ok_cm:
+                st.success(f"✅ {msg_cm}")
+                st.rerun()
+            else:
+                st.error(f"❌ {msg_cm}")
+
+st.markdown("**⚡ Consultas rápidas sobre Matrículas (2025–2026):**")
+cols_qm = st.columns(len(PREGUNTAS_RAPIDAS_MATRICULAS))
+pregunta_mat_rapida = None
+etiquetas_qm = [
+    "📅 2025 vs 2026",
+    "🏛️ Analizar Centros",
+    "📚 Top Programas",
+    "✨ Nuevos vs Antiguos",
+    "📊 Resumen Ejecutivo",
+]
+for idx_qm, txt_qm in enumerate(PREGUNTAS_RAPIDAS_MATRICULAS):
+    with cols_qm[idx_qm]:
+        if st.button(etiquetas_qm[idx_qm], key=f"btn_quick_mat_{idx_qm}", use_container_width=True):
+            pregunta_mat_rapida = txt_qm
+
+for idx_mm, msg_m in enumerate(st.session_state["chat_matriculas_historial"]):
+    rol_mm = msg_m.get("role", "assistant")
+    with st.chat_message("user" if rol_mm == "user" else "assistant"):
+        if rol_mm != "user" and msg_m.get("modo"):
+            st.caption(f"⚙️ Generado por: **{msg_m['modo']}**")
+        st.markdown(msg_m.get("content", ""))
+        if msg_m.get("figura") is not None:
+            st.plotly_chart(msg_m["figura"], use_container_width=True, key=f"chat_mat_fig_{idx_mm}")
+
+if st.session_state["chat_matriculas_historial"]:
+    c_ma1, c_ma2, c_ma3 = st.columns([1.8, 1.2, 1.5])
+    ultimas_mat = [m for m in st.session_state["chat_matriculas_historial"] if m.get("role") == "assistant"]
+    if usuario_es_admin and ultimas_mat:
+        with c_ma1:
+            if st.button("📌 Fijar última respuesta como Análisis Oficial (PDF Matrículas)", type="primary", use_container_width=True):
+                ok_fm, msg_fm = fijar_analisis_oficial_matriculas(
+                    ultimas_mat[-1].get("content", ""),
+                    usuario=str(st.session_state.get("usuario_login") or "admin"),
+                )
+                if ok_fm:
+                    st.success(f"✅ {msg_fm}")
+                    st.rerun()
+                else:
+                    st.error(f"❌ {msg_fm}")
+    with c_ma2:
+        if st.button("🗑️ Limpiar conversación", key="btn_clear_chat_mat", use_container_width=True):
+            st.session_state["chat_matriculas_historial"] = []
+            st.rerun()
+
+pregunta_mat_input = st.chat_input(
+    "Escribe tu consulta sobre Matrículas 2025-2026 (ej: '¿Cómo va JAG?', 'Compara 2025 vs 2026' o 'Analiza estrato y sexo')...",
+    key="chat_input_matriculas",
+)
+pregunta_mat_final = pregunta_mat_rapida or pregunta_mat_input
+
+if pregunta_mat_final:
+    st.session_state["chat_matriculas_historial"].append({"role": "user", "content": pregunta_mat_final})
+    with st.spinner("Analizando actas y gráficas de Matrículas 2025-2026..."):
+        resp_mat = responder_chat_matriculas_ecisa(
+            pregunta=pregunta_mat_final,
+            stats=stats,
+            filtro_anio=filtro_anio_kpi,
+            config=config_chat_mat,
+            historial=st.session_state["chat_matriculas_historial"][:-1],
+            api_key_override=st.session_state.get("chat_gemini_key_sesion"),
+            stats_todos=stats_todos,
+        )
+    st.session_state["chat_matriculas_historial"].append(
+        {
+            "role": "assistant",
+            "content": resp_mat["texto"],
+            "modo": resp_mat["modo"],
+            "figura": resp_mat.get("figura"),
+        }
+    )
+    st.rerun()
 
 st.divider()
 

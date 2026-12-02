@@ -13,12 +13,19 @@ import json
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+import uuid
 import pandas as pd
 import streamlit as st
 from src.db.client import get_supabase_client
 
 RUTA_ESTADOS_LOCAL = Path(".streamlit/estados_docentes.json")
 RUTA_APORTES_EXT_LOCAL = Path(".streamlit/aportes_ext.json")
+RUTA_DIPLOMADOS_LOCAL = Path(".streamlit/diplomados_mooc.json")
+
+TIPOS_DIPLOMADO_MOOC = [
+    "Diplomado",
+    "Curso MOOC",
+]
 
 RUTA_EXCEL_RESOLUCIONES_DEFECTO = (
     Path("datos_locales/Resoluciones Docentes.xlsx")
@@ -1269,6 +1276,271 @@ def eliminar_estudio_docente(estudio_id: str) -> Tuple[bool, str]:
         return True, "Estudio eliminado correctamente."
     except Exception as exc:
         return False, f"Error al eliminar estudio: {exc}"
+
+
+# =============================================================================
+# CRUD DE DIPLOMADOS Y CURSOS MOOC POR DOCENTE
+# (Tabla primaria `public.docente_diplomados_mooc` con respaldo automático en
+#  `public.chat_ecisa_config` + `.streamlit/diplomados_mooc.json` si aún no se
+#  ha ejecutado la migración SQL en Supabase)
+# =============================================================================
+
+def _clave_respaldo_diplomados(docente_id: str) -> str:
+    return f"diplomados_mooc::{str(docente_id).strip()}"
+
+
+def _leer_diplomados_locales() -> Dict[str, List[Dict[str, Any]]]:
+    if not RUTA_DIPLOMADOS_LOCAL.exists():
+        return {}
+    try:
+        data = json.loads(RUTA_DIPLOMADOS_LOCAL.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _guardar_diplomados_locales(docente_id: str, items: List[Dict[str, Any]]) -> None:
+    try:
+        mapa = _leer_diplomados_locales()
+        mapa[str(docente_id).strip()] = items
+        RUTA_DIPLOMADOS_LOCAL.parent.mkdir(parents=True, exist_ok=True)
+        RUTA_DIPLOMADOS_LOCAL.write_text(json.dumps(mapa, indent=2, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _leer_diplomados_respaldo_nube(docente_id: str) -> Optional[List[Dict[str, Any]]]:
+    client = get_supabase_client()
+    if client is None:
+        return None
+    try:
+        res = (
+            client.table("chat_ecisa_config")
+            .select("notas_contexto")
+            .eq("clave", _clave_respaldo_diplomados(docente_id))
+            .limit(1)
+            .execute()
+        )
+        if res.data:
+            raw = res.data[0].get("notas_contexto") or "[]"
+            arr = json.loads(raw)
+            return arr if isinstance(arr, list) else []
+        return []
+    except Exception:
+        return None
+
+
+def _guardar_diplomados_respaldo_nube(docente_id: str, items: List[Dict[str, Any]]) -> bool:
+    client = get_supabase_client()
+    if client is None:
+        return False
+    try:
+        payload = {
+            "clave": _clave_respaldo_diplomados(docente_id),
+            "notas_contexto": json.dumps(items, ensure_ascii=False),
+            "actualizado_por": "registro_docente",
+            "fecha_actualizacion": datetime.utcnow().isoformat() + "Z",
+        }
+        client.table("chat_ecisa_config").upsert(payload, on_conflict="clave").execute()
+        return True
+    except Exception:
+        return False
+
+
+def _ordenar_diplomados(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return sorted(
+        items,
+        key=lambda x: (str(x.get("fecha_realizacion") or ""), str(x.get("fecha_registro") or "")),
+        reverse=True,
+    )
+
+
+def obtener_diplomados_mooc_docente(docente_id: str) -> List[Dict[str, Any]]:
+    """Retorna la lista de diplomados y cursos MOOC registrados por un docente."""
+    if not docente_id:
+        return []
+    doc_key = str(docente_id).strip()
+    client = get_supabase_client()
+
+    if client is not None:
+        try:
+            res = (
+                client.table("docente_diplomados_mooc")
+                .select("*")
+                .eq("docente_id", doc_key)
+                .order("fecha_realizacion", desc=True)
+                .execute()
+            )
+            return _ordenar_diplomados(res.data or [])
+        except Exception:
+            pass
+
+        nube_respaldo = _leer_diplomados_respaldo_nube(doc_key)
+        if nube_respaldo is not None:
+            if nube_respaldo:
+                _guardar_diplomados_locales(doc_key, nube_respaldo)
+            return _ordenar_diplomados(nube_respaldo)
+
+    local_items = _leer_diplomados_locales().get(doc_key) or []
+    return _ordenar_diplomados(local_items)
+
+
+def agregar_diplomado_mooc_docente(
+    docente_id: str,
+    nombre: str,
+    fecha_realizacion: str,
+    soporte_url: Optional[str] = None,
+    tipo: str = "Diplomado",
+) -> Tuple[bool, str]:
+    """Registra un diplomado o curso MOOC realizado por el docente."""
+    if not docente_id:
+        return False, "Primero debes guardar el perfil básico del docente."
+
+    nombre_limpio = str(nombre or "").strip()
+    if not nombre_limpio:
+        return False, "El nombre del diplomado o curso MOOC es obligatorio."
+
+    fecha_limpia = str(fecha_realizacion or "").strip()[:10]
+    if not fecha_limpia:
+        return False, "La fecha de realización es obligatoria."
+
+    tipo_limpio = tipo if tipo in TIPOS_DIPLOMADO_MOOC else "Diplomado"
+
+    ok_url, url_limpia = validar_url_soporte(soporte_url)
+    if not ok_url:
+        return False, url_limpia
+
+    doc_key = str(docente_id).strip()
+    payload: Dict[str, Any] = {
+        "docente_id": doc_key,
+        "tipo": tipo_limpio,
+        "nombre": nombre_limpio,
+        "fecha_realizacion": fecha_limpia,
+        "soporte_url": url_limpia or None,
+    }
+
+    client = get_supabase_client()
+    if client is not None:
+        try:
+            client.table("docente_diplomados_mooc").insert(payload).execute()
+            limpiar_cache_docentes()
+            return True, f"{tipo_limpio} registrado exitosamente."
+        except Exception as exc:
+            err_txt = str(exc).lower()
+            tabla_faltante = any(
+                t in err_txt
+                for t in ["does not exist", "pgrst205", "could not find the table", "relation", "schema cache"]
+            )
+            if not tabla_faltante:
+                return False, f"Error al registrar {tipo_limpio.lower()}: {exc}"
+
+    # Respaldo automático si la tabla dedicada aún no fue creada en Supabase
+    nuevo_item = {
+        "id": str(uuid.uuid4()),
+        **payload,
+        "fecha_registro": datetime.utcnow().isoformat() + "Z",
+    }
+    actuales = obtener_diplomados_mooc_docente(doc_key)
+    actuales.append(nuevo_item)
+    actuales = _ordenar_diplomados(actuales)
+    _guardar_diplomados_locales(doc_key, actuales)
+    ok_nube = _guardar_diplomados_respaldo_nube(doc_key, actuales)
+    limpiar_cache_docentes()
+    if ok_nube:
+        return True, f"{tipo_limpio} registrado exitosamente en la nube."
+    return True, f"{tipo_limpio} registrado (respaldo local; ejecuta `src/db/schema.sql` en Supabase para persistencia en tabla dedicada)."
+
+
+def actualizar_diplomado_mooc_docente(
+    registro_id: str,
+    docente_id: str,
+    nombre: str,
+    fecha_realizacion: str,
+    soporte_url: Optional[str] = None,
+    tipo: str = "Diplomado",
+) -> Tuple[bool, str]:
+    """Actualiza un diplomado o curso MOOC existente."""
+    if not registro_id or not docente_id:
+        return False, "Registro inválido."
+
+    nombre_limpio = str(nombre or "").strip()
+    if not nombre_limpio:
+        return False, "El nombre del diplomado o curso MOOC es obligatorio."
+
+    fecha_limpia = str(fecha_realizacion or "").strip()[:10]
+    if not fecha_limpia:
+        return False, "La fecha de realización es obligatoria."
+
+    tipo_limpio = tipo if tipo in TIPOS_DIPLOMADO_MOOC else "Diplomado"
+
+    ok_url, url_limpia = validar_url_soporte(soporte_url)
+    if not ok_url:
+        return False, url_limpia
+
+    doc_key = str(docente_id).strip()
+    reg_key = str(registro_id).strip()
+    cambios = {
+        "tipo": tipo_limpio,
+        "nombre": nombre_limpio,
+        "fecha_realizacion": fecha_limpia,
+        "soporte_url": url_limpia or None,
+    }
+
+    client = get_supabase_client()
+    if client is not None:
+        try:
+            client.table("docente_diplomados_mooc").update(cambios).eq("id", reg_key).execute()
+            limpiar_cache_docentes()
+            return True, f"{tipo_limpio} actualizado correctamente."
+        except Exception as exc:
+            err_txt = str(exc).lower()
+            tabla_faltante = any(
+                t in err_txt
+                for t in ["does not exist", "pgrst205", "could not find the table", "relation", "schema cache"]
+            )
+            if not tabla_faltante:
+                return False, f"Error al actualizar registro: {exc}"
+
+    actuales = obtener_diplomados_mooc_docente(doc_key)
+    for item in actuales:
+        if str(item.get("id")) == reg_key:
+            item.update(cambios)
+            break
+    actuales = _ordenar_diplomados(actuales)
+    _guardar_diplomados_locales(doc_key, actuales)
+    _guardar_diplomados_respaldo_nube(doc_key, actuales)
+    limpiar_cache_docentes()
+    return True, f"{tipo_limpio} actualizado correctamente."
+
+
+def eliminar_diplomado_mooc_docente(registro_id: str, docente_id: str) -> Tuple[bool, str]:
+    """Elimina un diplomado o curso MOOC por su ID."""
+    if not registro_id or not docente_id:
+        return False, "Registro inválido."
+
+    doc_key = str(docente_id).strip()
+    reg_key = str(registro_id).strip()
+
+    client = get_supabase_client()
+    if client is not None:
+        try:
+            client.table("docente_diplomados_mooc").delete().eq("id", reg_key).execute()
+            limpiar_cache_docentes()
+            return True, "Diplomado / Curso MOOC eliminado correctamente."
+        except Exception as exc:
+            err_txt = str(exc).lower()
+            tabla_faltante = any(
+                t in err_txt
+                for t in ["does not exist", "pgrst205", "could not find the table", "relation", "schema cache"]
+            )
+            if not tabla_faltante:
+                return False, f"Error al eliminar registro: {exc}"
+
+    actuales = [item for item in obtener_diplomados_mooc_docente(doc_key) if str(item.get("id")) != reg_key]
+    _guardar_diplomados_locales(doc_key, actuales)
+    _guardar_diplomados_respaldo_nube(doc_key, actuales)
+    limpiar_cache_docentes()
+    return True, "Diplomado / Curso MOOC eliminado correctamente."
 
 
 def _leer_aportes_ext_locales() -> Dict[str, Dict[str, Any]]:

@@ -9,7 +9,7 @@ Adaptado para incluir toda la información de Resoluciones Docentes (UNAD):
 
 from datetime import datetime
 from io import BytesIO
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from fpdf import FPDF
 
 
@@ -143,6 +143,7 @@ def generar_pdf_ficha_docente(
     docente: Dict[str, Any],
     estudios: List[Dict[str, Any]],
     aportes: List[Dict[str, Any]],
+    diplomados_mooc: Optional[List[Dict[str, Any]]] = None,
 ) -> bytes:
     """
     Genera en memoria (`bytes`) la Ficha Individual / Hoja de Vida y Resolución de Vinculación de un docente.
@@ -151,6 +152,7 @@ def generar_pdf_ficha_docente(
 
     estudios = consolidar_estudios_docente(docente, estudios)
     resumen_niveles = resumir_titulos_por_nivel(docente, estudios)
+    diplomados_lista = list(diplomados_mooc or [])
 
     nombre = docente.get("nombre_completo", "Docente")
     documento = docente.get("documento", "N/A")
@@ -303,8 +305,39 @@ def generar_pdf_ficha_docente(
 
     pdf.ln(4)
 
-    # 4. Aportes Académicos
-    pdf.seccion_titulo(f"4. Aportes Academicos e Institucionales ({len(aportes)} registrados)")
+    # 4. Diplomados y Cursos MOOC
+    if diplomados_lista:
+        pdf.seccion_titulo(f"4. Diplomados y Cursos MOOC ({len(diplomados_lista)} registrados)")
+        pdf.set_fill_color(0, 75, 135)
+        pdf.set_text_color(255, 255, 255)
+        pdf.set_font("Helvetica", "B", 8)
+        pdf.cell(28, 6.5, _texto_latin1("Tipo"), border=1, fill=True)
+        pdf.cell(106, 6.5, _texto_latin1("Nombre del Diplomado o Curso MOOC"), border=1, fill=True)
+        pdf.cell(26, 6.5, _texto_latin1("Fecha"), border=1, align="C", fill=True)
+        pdf.cell(30, 6.5, _texto_latin1("Soporte"), border=1, align="C", new_x="LMARGIN", new_y="NEXT", fill=True)
+
+        pdf.set_text_color(30, 41, 59)
+        pdf.set_font("Helvetica", "", 7.5)
+        for dip in diplomados_lista:
+            t_dip = _texto_latin1(dip.get("tipo") or "Diplomado")[:16]
+            n_dip = _texto_latin1(dip.get("nombre") or "-")[:62]
+            f_dip = _texto_latin1(str(dip.get("fecha_realizacion") or "-")[:10])
+            u_dip = str(dip.get("soporte_url") or "").strip()
+
+            pdf.cell(28, 6.2, t_dip, border=1)
+            pdf.cell(106, 6.2, n_dip, border=1)
+            pdf.cell(26, 6.2, f_dip, border=1, align="C")
+            if u_dip:
+                pdf.set_text_color(0, 75, 135)
+                pdf.cell(30, 6.2, _texto_latin1("Abrir Enlace"), border=1, align="C", new_x="LMARGIN", new_y="NEXT", link=u_dip)
+                pdf.set_text_color(30, 41, 59)
+            else:
+                pdf.cell(30, 6.2, _texto_latin1("No adjunto"), border=1, align="C", new_x="LMARGIN", new_y="NEXT")
+        pdf.ln(4)
+
+    # 5. Aportes Académicos
+    num_sec_apo = "5" if diplomados_lista else "4"
+    pdf.seccion_titulo(f"{num_sec_apo}. Aportes Academicos e Institucionales ({len(aportes)} registrados)")
     if not aportes:
         pdf.set_font("Helvetica", "I", 8.5)
         pdf.cell(
@@ -537,6 +570,7 @@ def generar_pdf_informe_consolidado(
 def generar_pdf_informe_matriculas(
     stats: Dict[str, Any],
     filtro_anio: str = "Todos",
+    analisis_oficial: str = "",
 ) -> bytes:
     """
     Genera en memoria (`bytes`) el Informe Ejecutivo Consolidado de Matrículas (Actas 2025 y 2026)
@@ -662,6 +696,17 @@ def generar_pdf_informe_matriculas(
             pdf.cell(70, 5.8, _texto_latin1(per), border=1)
             pdf.cell(60, 5.8, f"{cant:,}".replace(",", "."), border=1, align="C")
             pdf.cell(60, 5.8, f"{pct:.1f}%", border=1, align="C", new_x="LMARGIN", new_y="NEXT")
+
+    if analisis_oficial and str(analisis_oficial).strip():
+        pdf.ln(4)
+        pdf.seccion_titulo("6. Analisis Ejecutivo Oficial (Chat Analitico ECISA)")
+        pdf.set_text_color(30, 41, 59)
+        pdf.set_font("Helvetica", "", 8.5)
+        for linea in str(analisis_oficial).strip().splitlines():
+            limpia = linea.strip().replace("**", "").replace("`", "")
+            if limpia:
+                pdf.multi_cell(0, 4.8, _texto_latin1(limpia), new_x="LMARGIN", new_y="NEXT")
+                pdf.ln(0.5)
 
     buffer = BytesIO()
     pdf.output(buffer)

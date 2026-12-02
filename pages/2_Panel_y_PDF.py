@@ -35,6 +35,7 @@ etiqueta_estado_docente = _doc_svc.etiqueta_estado_docente
 etiqueta_vigencia_contrato = _doc_svc.etiqueta_vigencia_contrato
 limpiar_cache_docentes = _doc_svc.limpiar_cache_docentes
 listar_docentes_con_relaciones = _doc_svc.listar_docentes_con_relaciones
+obtener_diplomados_mooc_docente = _doc_svc.obtener_diplomados_mooc_docente
 obtener_estadisticas_consolidadas = _doc_svc.obtener_estadisticas_consolidadas
 generar_pdf_ficha_docente = _pdf_svc.generar_pdf_ficha_docente
 generar_pdf_informe_consolidado = _pdf_svc.generar_pdf_informe_consolidado
@@ -374,6 +375,7 @@ else:
 
     docente_sel = opciones_docentes[etiqueta_sel]
     estudios_sel = docente_sel.get("docente_estudios") or []
+    diplomados_sel = obtener_diplomados_mooc_docente(str(docente_sel.get("id") or ""))
     aportes_sel = docente_sel.get("docente_aportes") or []
 
     with col_btn_ficha:
@@ -382,6 +384,7 @@ else:
             docente=docente_sel,
             estudios=estudios_sel,
             aportes=aportes_sel,
+            diplomados_mooc=diplomados_sel,
         )
         st.download_button(
             label="📄 Descargar Ficha Individual (PDF)",
@@ -444,6 +447,17 @@ else:
                     with st.container(border=True):
                         st.markdown(f"**{e.get('nivel_formacion')}**: {e.get('titulo_obtenido')}")
                         st.caption(f"🏛️ {e.get('universidad')} | Año: {e.get('anio_graduacion') or '-'}")
+
+            st.markdown(f"##### 📜 Diplomados y Cursos MOOC ({len(diplomados_sel)})")
+            if not diplomados_sel:
+                st.caption("Sin diplomados ni cursos MOOC registrados.")
+            else:
+                for dip in diplomados_sel:
+                    with st.container(border=True):
+                        st.markdown(f"**[{dip.get('tipo') or 'Diplomado'}]** {dip.get('nombre') or '-'}")
+                        st.caption(f"📅 Fecha: `{str(dip.get('fecha_realizacion') or '-')[:10]}`")
+                        if dip.get("soporte_url"):
+                            st.markdown(f"[🔗 Abrir soporte]({dip['soporte_url']})")
 
         with col_apo_det:
             st.markdown(f"##### 🚀 Aportes Académicos ({len(aportes_sel)})")
