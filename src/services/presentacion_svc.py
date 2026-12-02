@@ -44,11 +44,14 @@ def _generar_hallazgos_automaticos(paquete: Dict[str, Any]) -> List[str]:
     tot_doc = int(st_doc.get("total_docentes", 0))
     con_ing = int(st_doc.get("docentes_con_soporte_ingles", 0))
     tot_pos = int(st_doc.get("total_posgrados", 0))
+    tot_dip = int(st_doc.get("total_diplomados_mooc", 0))
+    docs_dip = int(st_doc.get("docentes_con_diplomados_mooc", 0))
     if tot_doc > 0:
         pct_ing = con_ing / tot_doc * 100.0
+        pct_dip = docs_dip / tot_doc * 100.0
         hallazgos.append(
-            f"Planta Docente: {tot_doc} docentes activos con {tot_pos} títulos de posgrado; "
-            f"el {pct_ing:.1f}% ({con_ing}) cuenta con soporte de inglés cargado en Google Drive."
+            f"Planta Docente: {tot_doc} docentes activos con {tot_pos} títulos de posgrado y {tot_dip} diplomados/cursos MOOC "
+            f"({pct_dip:.1f}% cobertura); el {pct_ing:.1f}% ({con_ing}) cuenta con soporte de inglés en Google Drive."
         )
 
     ap = paquete.get("aportes_kpis") or {}

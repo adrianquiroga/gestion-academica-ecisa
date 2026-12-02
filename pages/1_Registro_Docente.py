@@ -51,6 +51,7 @@ agregar_diplomado_mooc_docente = _doc_svc.agregar_diplomado_mooc_docente
 agregar_estudio_docente = _doc_svc.agregar_estudio_docente
 actualizar_estados_por_fecha_termina = _doc_svc.actualizar_estados_por_fecha_termina
 buscar_docente = _doc_svc.buscar_docente
+calcular_progreso_perfil_docente = _doc_svc.calcular_progreso_perfil_docente
 eliminar_aporte_docente = _doc_svc.eliminar_aporte_docente
 eliminar_diplomado_mooc_docente = _doc_svc.eliminar_diplomado_mooc_docente
 eliminar_estudio_docente = _doc_svc.eliminar_estudio_docente
@@ -307,6 +308,42 @@ docente_actual = st.session_state.get("docente_actual")
 
 # Inicializar valores del formulario con los datos actuales o por defecto
 docente_id_actual = docente_actual.get("id") if docente_actual else None
+
+# Barra visual de progreso de diligenciamiento del perfil docente (cuando hay docente cargado)
+estudios_actuales_pre = []
+diplomados_actuales_pre = []
+aportes_actuales_pre = []
+if docente_actual and docente_id_actual:
+    estudios_actuales_pre = consolidar_estudios_docente(docente_actual, obtener_estudios_docente(docente_id_actual))
+    diplomados_actuales_pre = obtener_diplomados_mooc_docente(docente_id_actual)
+    aportes_actuales_pre = obtener_aportes_docente(docente_id_actual)
+    progreso_doc = calcular_progreso_perfil_docente(
+        docente=docente_actual,
+        estudios=estudios_actuales_pre,
+        diplomados=diplomados_actuales_pre,
+        aportes=aportes_actuales_pre,
+    )
+    pct_perfil = int(progreso_doc["porcentaje"])
+    with st.container(border=True):
+        c_pr1, c_pr2 = st.columns([2.2, 1.8])
+        with c_pr1:
+            titulo_prog = (
+                f"🎯 Progreso de tu perfil docente: **{pct_perfil}% completado**"
+                if not usuario_es_admin
+                else f"🎯 Progreso del perfil de {docente_actual.get('nombre_completo', 'Docente')}: **{pct_perfil}% completado**"
+            )
+            st.markdown(titulo_prog)
+            st.progress(pct_perfil / 100.0)
+        with c_pr2:
+            if progreso_doc["faltantes"]:
+                st.warning(f"⏳ **Pendiente por registrar:** {', '.join(progreso_doc['faltantes'])}")
+            else:
+                st.success("🏆 **¡Perfil 100% completo!** Todos los ítems institucionales están al día.")
+        badges_html = " &nbsp;|&nbsp; ".join(
+            f"{'✅' if c['completo'] else '⬜'} {c['etiqueta']}"
+            for c in progreso_doc["detalle"]
+        )
+        st.caption(badges_html)
 val_doc = docente_actual.get("documento", "") if docente_actual else ""
 val_nombre = docente_actual.get("nombre_completo", "") if docente_actual else ""
 val_correo = docente_actual.get("correo_institucional", "") if docente_actual else ""
@@ -554,9 +591,9 @@ if not docente_actual or not docente_actual.get("id"):
 
 docente_id = docente_actual["id"]
 documento_docente = docente_actual["documento"]
-estudios_actuales = consolidar_estudios_docente(docente_actual, obtener_estudios_docente(docente_id))
-diplomados_actuales = obtener_diplomados_mooc_docente(docente_id)
-aportes_actuales = obtener_aportes_docente(docente_id)
+estudios_actuales = estudios_actuales_pre if docente_id == docente_id_actual else consolidar_estudios_docente(docente_actual, obtener_estudios_docente(docente_id))
+diplomados_actuales = diplomados_actuales_pre if docente_id == docente_id_actual else obtener_diplomados_mooc_docente(docente_id)
+aportes_actuales = aportes_actuales_pre if docente_id == docente_id_actual else obtener_aportes_docente(docente_id)
 
 col_resumen, col_pdf_rapido = st.columns([3.2, 1])
 with col_resumen:
@@ -654,17 +691,18 @@ with tab_estudios:
                                 st.error(msg_del)
 
 # -----------------------------------------------------------------------------
-# PESTAÑA 4: DIPLOMADOS Y CURSOS MOOC REALIZADOS
+# PESTAÑA 4: DIPLOMADOS Y CURSOS MOOC REALIZADOS (SOPORTE EN DRIVE O ENLACE OPCIONAL)
 # -----------------------------------------------------------------------------
 with tab_diplomados:
+    nombre_subcarpeta_dip = f"{documento_docente} - {docente_actual.get('nombre_completo', 'Docente').strip()}"
     col_form_dip, col_list_dip = st.columns([1.15, 1.85])
 
     with col_form_dip:
         with st.container(border=True):
             st.markdown("##### ➕ Registrar Diplomado o Curso MOOC")
             st.caption(
-                "Registra los diplomados y cursos MOOC realizados por el docente. "
-                "El enlace del soporte es opcional."
+                f"📁 Opcionalmente puedes **subir el certificado a Google Drive** (en `{nombre_subcarpeta_dip}/Diplomados_MOOC`) "
+                "o pegar directamente el enlace del soporte."
             )
             with st.form("form_nuevo_diplomado_mooc", clear_on_submit=True):
                 dip_tipo = st.radio(
@@ -681,8 +719,14 @@ with tab_diplomados:
                     value=date.today(),
                     format="DD/MM/YYYY",
                 )
+                st.markdown("**Certificado o Soporte (Opcional — Archivo a Drive o Enlace)**")
+                dip_archivo = st.file_uploader(
+                    "Subir Certificado a Google Drive (Opcional - PDF/PNG/JPG máx. 5 MB)",
+                    type=["pdf", "png", "jpg", "jpeg"],
+                    key="uploader_diplomado_mooc",
+                )
                 dip_enlace = st.text_input(
-                    "Enlace del soporte (Opcional)",
+                    "O enlace del soporte (Opcional)",
                     value="",
                     placeholder="https://drive.google.com/... o enlace del certificado",
                     help="Opcional. Pega una URL válida que inicie con https:// o http://.",
@@ -697,18 +741,51 @@ with tab_diplomados:
                 if not dip_nombre.strip():
                     st.error("El nombre del diplomado o curso MOOC es obligatorio.")
                 else:
-                    ok_dip, msg_dip = agregar_diplomado_mooc_docente(
-                        docente_id=docente_id,
-                        nombre=dip_nombre,
-                        fecha_realizacion=dip_fecha.isoformat() if dip_fecha else date.today().isoformat(),
-                        soporte_url=dip_enlace.strip() or None,
-                        tipo=dip_tipo,
-                    )
-                    if ok_dip:
-                        st.toast(msg_dip, icon="📜")
-                        st.rerun()
-                    else:
-                        st.error(f"❌ {msg_dip}")
+                    url_dip_final = None
+                    fallo_sop_dip = False
+
+                    if dip_archivo is not None:
+                        es_val_d, msg_val_d = validar_archivo_soporte(dip_archivo)
+                        if not es_val_d:
+                            st.error(f"❌ {msg_val_d}")
+                            fallo_sop_dip = True
+                        else:
+                            with st.spinner(
+                                f"Subiendo certificado a Google Drive en `{nombre_subcarpeta_dip}/Diplomados_MOOC`..."
+                            ):
+                                ok_up_d, url_up_d, msg_up_d = subir_soporte_drive(
+                                    uploaded_file=dip_archivo,
+                                    documento=documento_docente,
+                                    carpeta_categoria=f"{nombre_subcarpeta_dip}/Diplomados_MOOC",
+                                    etiqueta_archivo=f"{dip_tipo.replace(' ', '_')}",
+                                    root_folder_id=FOLDER_ID_SOPORTES_APORTES,
+                                )
+                            if ok_up_d and url_up_d:
+                                url_dip_final = url_up_d
+                            else:
+                                st.error(f"❌ {msg_up_d}")
+                                fallo_sop_dip = True
+                    elif dip_enlace and dip_enlace.strip():
+                        ok_url_d, res_url_d = validar_url_soporte(dip_enlace)
+                        if not ok_url_d:
+                            st.error(f"❌ {res_url_d}")
+                            fallo_sop_dip = True
+                        else:
+                            url_dip_final = res_url_d
+
+                    if not fallo_sop_dip:
+                        ok_dip, msg_dip = agregar_diplomado_mooc_docente(
+                            docente_id=docente_id,
+                            nombre=dip_nombre,
+                            fecha_realizacion=dip_fecha.isoformat() if dip_fecha else date.today().isoformat(),
+                            soporte_url=url_dip_final,
+                            tipo=dip_tipo,
+                        )
+                        if ok_dip:
+                            st.toast(msg_dip, icon="📜")
+                            st.rerun()
+                        else:
+                            st.error(f"❌ {msg_dip}")
 
     with col_list_dip:
         st.markdown("##### 📜 Diplomados y Cursos MOOC Registrados")
@@ -730,7 +807,7 @@ with tab_diplomados:
                         st.caption(f"📅 Fecha: `{fecha_d}`")
                     with c_dlink:
                         if url_d:
-                            etq_d = "📂 Ver Soporte" if "drive.google.com" in url_d.lower() else "🔗 Abrir Soporte"
+                            etq_d = "📂 Ver Soporte Drive" if "drive.google.com" in url_d.lower() else "🔗 Abrir Soporte"
                             st.link_button(etq_d, url=url_d, use_container_width=True)
                         else:
                             st.caption("Sin soporte")
@@ -767,6 +844,11 @@ with tab_diplomados:
                             ed_dip_nom = st.text_input("Nombre del Diplomado o Curso MOOC *", value=nom_d)
                             ed_dip_fecha = st.date_input("Fecha de realización *", value=f_dip_init, format="DD/MM/YYYY")
                             ed_dip_url = st.text_input("Enlace del soporte (Opcional)", value=url_d, placeholder="https://...")
+                            ed_dip_archivo = st.file_uploader(
+                                "O reemplazar subiendo nuevo certificado a Google Drive (PDF/PNG/JPG máx. 5 MB)",
+                                type=["pdf", "png", "jpg", "jpeg"],
+                                key=f"ed_dip_file_{dip_id}",
+                            )
                             bd_save, bd_cancel = st.columns(2)
                             with bd_save:
                                 btn_save_dip = st.form_submit_button("💾 Guardar Cambios", type="primary", use_container_width=True)
@@ -777,20 +859,50 @@ with tab_diplomados:
                             st.session_state["diplomado_editando_id"] = None
                             st.rerun()
                         if btn_save_dip:
-                            ok_up_d, msg_up_d = actualizar_diplomado_mooc_docente(
-                                registro_id=dip_id,
-                                docente_id=docente_id,
-                                nombre=ed_dip_nom,
-                                fecha_realizacion=ed_dip_fecha.isoformat() if ed_dip_fecha else date.today().isoformat(),
-                                soporte_url=ed_dip_url.strip() or None,
-                                tipo=ed_dip_tipo,
-                            )
-                            if ok_up_d:
-                                st.session_state["diplomado_editando_id"] = None
-                                st.toast(msg_up_d, icon="✅")
-                                st.rerun()
-                            else:
-                                st.error(f"❌ {msg_up_d}")
+                            nueva_url_dip = ed_dip_url.strip() or None
+                            err_ed_dip = False
+                            if ed_dip_archivo is not None:
+                                es_val_ed, msg_val_ed = validar_archivo_soporte(ed_dip_archivo)
+                                if not es_val_ed:
+                                    st.error(f"❌ {msg_val_ed}")
+                                    err_ed_dip = True
+                                else:
+                                    with st.spinner("Subiendo nuevo certificado a Google Drive..."):
+                                        ok_u_ed, url_u_ed, msg_u_ed = subir_soporte_drive(
+                                            uploaded_file=ed_dip_archivo,
+                                            documento=documento_docente,
+                                            carpeta_categoria=f"{nombre_subcarpeta_dip}/Diplomados_MOOC",
+                                            etiqueta_archivo=f"{ed_dip_tipo.replace(' ', '_')}",
+                                            root_folder_id=FOLDER_ID_SOPORTES_APORTES,
+                                        )
+                                    if ok_u_ed and url_u_ed:
+                                        nueva_url_dip = url_u_ed
+                                    else:
+                                        st.error(f"❌ {msg_u_ed}")
+                                        err_ed_dip = True
+                            elif nueva_url_dip:
+                                ok_ud, msg_ud = validar_url_soporte(nueva_url_dip)
+                                if not ok_ud:
+                                    st.error(f"❌ {msg_ud}")
+                                    err_ed_dip = True
+                                else:
+                                    nueva_url_dip = msg_ud
+
+                            if not err_ed_dip:
+                                ok_up_d, msg_up_d = actualizar_diplomado_mooc_docente(
+                                    registro_id=dip_id,
+                                    docente_id=docente_id,
+                                    nombre=ed_dip_nom,
+                                    fecha_realizacion=ed_dip_fecha.isoformat() if ed_dip_fecha else date.today().isoformat(),
+                                    soporte_url=nueva_url_dip,
+                                    tipo=ed_dip_tipo,
+                                )
+                                if ok_up_d:
+                                    st.session_state["diplomado_editando_id"] = None
+                                    st.toast(msg_up_d, icon="✅")
+                                    st.rerun()
+                                else:
+                                    st.error(f"❌ {msg_up_d}")
 
 # -----------------------------------------------------------------------------
 # PESTAÑA 5: APORTES ACADÉMICOS E INSTITUCIONALES (SUBCARPETA POR DOCENTE EN DRIVE O ENLACE)

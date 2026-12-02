@@ -27,16 +27,19 @@ import plotly.graph_objects as go
 import streamlit as st
 from src.db.client import verificar_configuracion_supabase
 import src.services.docentes_svc as _doc_svc
+import src.services.excel_svc as _excel_svc
 import src.services.pdf_svc as _pdf_svc
 import src.utils.auth as _auth_mod
 
 importlib.reload(_doc_svc)
+importlib.reload(_excel_svc)
 importlib.reload(_pdf_svc)
 importlib.reload(_auth_mod)
 
 CATEGORIAS_APORTE = _doc_svc.CATEGORIAS_APORTE
 limpiar_cache_docentes = _doc_svc.limpiar_cache_docentes
 obtener_tablero_aportes_consolidado = _doc_svc.obtener_tablero_aportes_consolidado
+generar_excel_tablero_aportes = _excel_svc.generar_excel_tablero_aportes
 generar_pdf_tablero_aportes = _pdf_svc.generar_pdf_tablero_aportes
 es_admin = _auth_mod.es_admin
 renderizar_barra_sesion_y_login = _auth_mod.renderizar_barra_sesion_y_login
@@ -258,7 +261,7 @@ k4.metric("📎 Con Soporte / Evidencia", f"{pct_soporte:.1f}%", delta=f"{total_
 k5.metric("🤝 Colaboraciones Registradas", total_colab_particip)
 
 if usuario_es_admin:
-    c_info_pdf, c_btn_pdf = st.columns([3.2, 1.3])
+    c_info_pdf, c_btn_pdf, c_btn_xlsx_apo = st.columns([2.3, 1.1, 1.1])
     with c_info_pdf:
         st.caption(
             "💡 Los **Aportes Únicos** evitan el doble conteo cuando un producto es compartido; "
@@ -273,11 +276,33 @@ if usuario_es_admin:
             subtitulo_filtros=sub_filt,
         )
         st.download_button(
-            label="📥 Descargar Tablero en PDF",
+            label="📥 Descargar PDF",
             data=pdf_bytes,
             file_name="Tablero_Control_Aportes_Docentes_ECISA.pdf",
             mime="application/pdf",
             type="primary",
+            use_container_width=True,
+        )
+    with c_btn_xlsx_apo:
+        excel_apo_bytes = generar_excel_tablero_aportes(
+            df_aportes=df_apo,
+            df_resumen_docentes=df_res,
+            kpis={
+                "total_aportes": total_aportes,
+                "docentes_con_aportes": docentes_con_aportes,
+                "total_planta": total_planta_filt,
+                "pct_participacion": pct_participacion,
+                "total_beneficiarios": total_beneficiarios,
+                "total_con_soporte": total_con_soporte,
+                "pct_soporte": pct_soporte,
+                "total_colaboraciones": total_colab_particip,
+            },
+        )
+        st.download_button(
+            label="📊 Exportar Excel (.xlsx)",
+            data=excel_apo_bytes,
+            file_name="Tablero_Aportes_Docentes_ECISA.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             use_container_width=True,
         )
 

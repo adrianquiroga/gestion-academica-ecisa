@@ -298,6 +298,10 @@ def limpiar_cache_docentes() -> None:
         obtener_tablero_aportes_consolidado.clear()
     except Exception:
         pass
+    try:
+        obtener_tablero_diplomados_consolidado.clear()
+    except Exception:
+        pass
 
 
 # =============================================================================
@@ -1543,6 +1547,265 @@ def eliminar_diplomado_mooc_docente(registro_id: str, docente_id: str) -> Tuple[
     return True, "Diplomado / Curso MOOC eliminado correctamente."
 
 
+def _obtener_mapa_diplomados_masivo(client: Any) -> Dict[str, List[Dict[str, Any]]]:
+    """
+    Carga en una sola consulta ligera todos los Diplomados y Cursos MOOC agrupados por `docente_id`.
+    Combina la tabla dedicada `public.docente_diplomados_mooc` con posibles respaldos locales/nube sin duplicar.
+    """
+    mapa: Dict[str, List[Dict[str, Any]]] = {}
+    tabla_ok = False
+    if client is not None:
+        try:
+            res = (
+                client.table("docente_diplomados_mooc")
+                .select("*")
+                .order("fecha_realizacion", desc=True)
+                .execute()
+            )
+            tabla_ok = True
+            for row in (res.data or []):
+                did = str(row.get("docente_id") or "").strip()
+                if did:
+                    mapa.setdefault(did, []).append(row)
+        except Exception:
+            tabla_ok = False
+
+        if not tabla_ok:
+            try:
+                res_cfg = (
+                    client.table("chat_ecisa_config")
+                    .select("clave, notas_contexto")
+                    .like("clave", "diplomados_mooc::%")
+                    .execute()
+                )
+                for row in (res_cfg.data or []):
+                    clave = str(row.get("clave") or "")
+                    did = clave.replace("diplomados_mooc::", "", 1).strip()
+                    if did:
+                        try:
+                            arr = json.loads(row.get("notas_contexto") or "[]")
+                            if isinstance(arr, list) and arr:
+                                mapa[did] = _ordenar_diplomados(arr)
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+    if not tabla_ok and not mapa:
+        for did, arr in _leer_diplomados_locales().items():
+            if isinstance(arr, list) and arr:
+                mapa[str(did).strip()] = _ordenar_diplomados(arr)
+
+    return mapa
+
+
+def calcular_progreso_perfil_docente(
+    docente: Optional[Dict[str, Any]],
+    estudios: Optional[List[Dict[str, Any]]] = None,
+    diplomados: Optional[List[Dict[str, Any]]] = None,
+    aportes: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """
+    Calcula el porcentaje de diligenciamiento del perfil docente (0 a 100%) evaluando 5 criterios (20% c/u):
+    1. Teléfono de contacto registrado
+    2. Nivel de inglés con soporte/certificado cargado en Google Drive
+    3. Al menos 1 título académico registrado
+    4. Al menos 1 diplomado o curso MOOC registrado
+    5. Al menos 1 aporte académico/institucional registrado
+    """
+    doc = docente or {}
+    est_lst = estudios if estudios is not None else (doc.get("docente_estudios") or [])
+    dip_lst = diplomados if diplomados is not None else (doc.get("docente_diplomados_mooc") or [])
+    apo_lst = aportes if aportes is not None else (doc.get("docente_aportes") or [])
+
+    tiene_tel = bool(str(doc.get("telefono") or "").strip())
+    tiene_ing_sop = bool(str(doc.get("soporte_ingles_url") or "").strip())
+    tiene_tit = len(est_lst) > 0
+    tiene_dip = len(dip_lst) > 0
+    tiene_apo = len(apo_lst) > 0
+
+    criterios = [
+        {"clave": "telefono", "etiqueta": "Teléfono de contacto", "completo": tiene_tel},
+        {"clave": "ingles_soporte", "etiqueta": "Inglés con soporte en Drive", "completo": tiene_ing_sop},
+        {"clave": "titulos", "etiqueta": "Títulos académicos", "completo": tiene_tit},
+        {"clave": "diplomados_mooc", "etiqueta": "Diplomados / Cursos MOOC", "completo": tiene_dip},
+        {"clave": "aportes", "etiqueta": "Aportes académicos", "completo": tiene_apo},
+    ]
+    completados = [c["etiqueta"] for c in criterios if c["completo"]]
+    faltantes = [c["etiqueta"] for c in criterios if not c["completo"]]
+    porcentaje = int(round(len(completados) / len(criterios) * 100))
+
+    return {
+        "porcentaje": porcentaje,
+        "completados": completados,
+        "faltantes": faltantes,
+        "detalle": criterios,
+    }
+
+
+def construir_tabla_docentes_pendientes(docentes_lista: List[Dict[str, Any]]) -> pd.DataFrame:
+    """
+    Construye un DataFrame de seguimiento de docentes pendientes evaluando:
+    - Sin soporte de inglés en Drive
+    - Sin aportes registrados
+    - Sin Diplomados / Cursos MOOC registrados
+    - Sin teléfono / Sin títulos
+    """
+    filas: List[Dict[str, Any]] = []
+    for d in docentes_lista:
+        est = d.get("docente_estudios") or []
+        dip = d.get("docente_diplomados_mooc") or []
+        apo = d.get("docente_aportes") or []
+        prog = d.get("progreso_perfil") or calcular_progreso_perfil_docente(d, est, dip, apo)
+
+        sin_ing = not bool(str(d.get("soporte_ingles_url") or "").strip())
+        sin_apo = len(apo) == 0
+        sin_dip = len(dip) == 0
+        sin_tel = not bool(str(d.get("telefono") or "").strip())
+        sin_tit = len(est) == 0
+
+        pendientes_clave: List[str] = []
+        if sin_ing:
+            pendientes_clave.append("Soporte Inglés Drive")
+        if sin_apo:
+            pendientes_clave.append("Aportes")
+        if sin_dip:
+            pendientes_clave.append("Diplomados/MOOC")
+
+        filas.append(
+            {
+                "docente_id": str(d.get("id") or ""),
+                "documento": str(d.get("documento") or ""),
+                "nombre_completo": str(d.get("nombre_completo") or ""),
+                "correo_institucional": str(d.get("correo_institucional") or "").strip(),
+                "telefono": str(d.get("telefono") or "").strip(),
+                "estado": etiqueta_estado_docente(d.get("estado", "A")),
+                "centro": str(d.get("centro_descripcion") or "Sin especificar"),
+                "programa": str(d.get("programa_descripcion") or "Sin especificar"),
+                "modalidad": str(d.get("modalidad") or "Sin especificar"),
+                "nivel_ingles": str(d.get("nivel_ingles") or "Sin certificar"),
+                "num_titulos": len(est),
+                "num_diplomados_mooc": len(dip),
+                "num_aportes": len(apo),
+                "sin_soporte_ingles": sin_ing,
+                "sin_aportes": sin_apo,
+                "sin_diplomados_mooc": sin_dip,
+                "sin_telefono": sin_tel,
+                "sin_titulos": sin_tit,
+                "tiene_pendientes": sin_ing or sin_apo or sin_dip,
+                "progreso_pct": int(prog.get("porcentaje", 0)),
+                "pendientes_principales": ", ".join(pendientes_clave) if pendientes_clave else "Al día",
+                "faltantes_perfil": ", ".join(prog.get("faltantes") or []) if prog.get("faltantes") else "Completo (100%)",
+            }
+        )
+
+    df = pd.DataFrame(filas)
+    if not df.empty:
+        df = df.sort_values(by=["progreso_pct", "nombre_completo"], ascending=[True, True]).reset_index(drop=True)
+    return df
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def obtener_tablero_diplomados_consolidado(
+    modo_criterio: str = "estado_activo",
+    filtro_periodo: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Consolida todos los Diplomados y Cursos MOOC de la planta docente según el criterio gerencial seleccionado.
+    Retorna `df_diplomados` y `kpis`.
+    """
+    client = get_supabase_client()
+    vacio = {
+        "df_diplomados": pd.DataFrame(),
+        "kpis": {
+            "total_registros": 0,
+            "total_diplomados": 0,
+            "total_moocs": 0,
+            "docentes_con_diplomados": 0,
+            "total_planta": 0,
+            "pct_cobertura": 0.0,
+            "con_soporte": 0,
+            "pct_soporte": 0.0,
+        },
+    }
+    if client is None:
+        return vacio
+
+    try:
+        res_doc = client.table("docentes").select("*").order("nombre_completo", desc=False).execute()
+        todos_doc = res_doc.data or []
+        hoy = date.today()
+        doc_mapa: Dict[str, Dict[str, Any]] = {}
+
+        for d in todos_doc:
+            est = obtener_estado_efectivo_docente(d)
+            d["estado"] = est
+            if filtro_periodo and filtro_periodo not in {"Todos", "Todas"}:
+                if str(d.get("periodo_academico") or "").strip() != str(filtro_periodo).strip():
+                    continue
+            if modo_criterio == "vigentes_fecha_termina":
+                incluir = (est == "A") and tiene_contrato_vigente(d, fecha_ref=hoy)
+            elif modo_criterio == "todos_registrados":
+                incluir = True
+            else:
+                incluir = (est == "A")
+            if incluir and d.get("id"):
+                doc_mapa[str(d["id"])] = d
+
+        mapa_dip = _obtener_mapa_diplomados_masivo(client)
+        filas: List[Dict[str, Any]] = []
+        docs_con_dip = set()
+
+        for did, doc_info in doc_mapa.items():
+            for dip in mapa_dip.get(did, []):
+                docs_con_dip.add(did)
+                sop_url = str(dip.get("soporte_url") or "").strip()
+                filas.append(
+                    {
+                        "id": str(dip.get("id") or ""),
+                        "docente_id": did,
+                        "documento": str(doc_info.get("documento") or ""),
+                        "docente": str(doc_info.get("nombre_completo") or ""),
+                        "correo_institucional": str(doc_info.get("correo_institucional") or ""),
+                        "centro": str(doc_info.get("centro_descripcion") or "Sin especificar"),
+                        "programa": str(doc_info.get("programa_descripcion") or "Sin especificar"),
+                        "modalidad": str(doc_info.get("modalidad") or "Sin especificar"),
+                        "tipo": str(dip.get("tipo") or "Diplomado"),
+                        "nombre": str(dip.get("nombre") or ""),
+                        "fecha_realizacion": str(dip.get("fecha_realizacion") or "")[:10],
+                        "soporte_url": sop_url,
+                        "tiene_soporte": bool(sop_url),
+                    }
+                )
+
+        df_dip = pd.DataFrame(filas)
+        if not df_dip.empty:
+            df_dip = df_dip.sort_values(by=["fecha_realizacion", "docente"], ascending=[False, True]).reset_index(drop=True)
+
+        tot_reg = len(df_dip)
+        tot_dip = int((df_dip["tipo"] == "Diplomado").sum()) if tot_reg else 0
+        tot_mooc = int((df_dip["tipo"] == "Curso MOOC").sum()) if tot_reg else 0
+        con_sop = int(df_dip["tiene_soporte"].sum()) if tot_reg else 0
+        tot_planta = len(doc_mapa)
+        n_docs = len(docs_con_dip)
+
+        return {
+            "df_diplomados": df_dip,
+            "kpis": {
+                "total_registros": tot_reg,
+                "total_diplomados": tot_dip,
+                "total_moocs": tot_mooc,
+                "docentes_con_diplomados": n_docs,
+                "total_planta": tot_planta,
+                "pct_cobertura": (n_docs / tot_planta * 100.0) if tot_planta else 0.0,
+                "con_soporte": con_sop,
+                "pct_soporte": (con_sop / tot_reg * 100.0) if tot_reg else 0.0,
+            },
+        }
+    except Exception:
+        return vacio
+
+
 def _leer_aportes_ext_locales() -> Dict[str, Dict[str, Any]]:
     if not RUTA_APORTES_EXT_LOCAL.exists():
         return {}
@@ -2140,6 +2403,7 @@ def listar_docentes_con_relaciones(
         docentes: List[Dict[str, Any]] = res.data or []
 
         mapa_ext_aportes = _leer_aportes_ext_locales()
+        mapa_diplomados = _obtener_mapa_diplomados_masivo(client)
         for d in docentes:
             d["estado"] = obtener_estado_efectivo_docente(d)
             d["vigencia_contrato"] = etiqueta_vigencia_contrato(d)
@@ -2149,6 +2413,13 @@ def listar_docentes_con_relaciones(
                 _enriquecer_aporte(a, mapa_ext_aportes)
                 for a in (d.get("docente_aportes") or [])
             ]
+            d["docente_diplomados_mooc"] = mapa_diplomados.get(str(d.get("id") or ""), [])
+            d["progreso_perfil"] = calcular_progreso_perfil_docente(
+                d,
+                d["docente_estudios"],
+                d["docente_diplomados_mooc"],
+                d["docente_aportes"],
+            )
 
         if filtro_estado and filtro_estado not in {"Todos", "Todas"}:
             if filtro_estado == "VIGENTES":
@@ -2211,6 +2482,14 @@ def obtener_estadisticas_consolidadas(
         "total_estudios": 0,
         "total_posgrados": 0,
         "total_aportes": 0,
+        "total_diplomados_mooc": 0,
+        "total_diplomados": 0,
+        "total_moocs": 0,
+        "docentes_con_diplomados_mooc": 0,
+        "diplomados_con_soporte": 0,
+        "docentes_sin_soporte_ingles": 0,
+        "docentes_sin_aportes": 0,
+        "docentes_sin_diplomados_mooc": 0,
         "total_horas_vinculacion": 0,
         "suma_total_vinculacion": 0.0,
         "docentes_con_soporte_ingles": 0,
@@ -2221,6 +2500,8 @@ def obtener_estadisticas_consolidadas(
         "distribucion_centro": {},
         "distribucion_programa": {},
         "distribucion_aportes": {cat: 0 for cat in CATEGORIAS_APORTE},
+        "distribucion_diplomados_tipo": {"Diplomado": 0, "Curso MOOC": 0},
+        "distribucion_diplomados_centro": {},
         "centros_disponibles": [],
         "programas_disponibles": [],
         "modalidades_disponibles": [],
@@ -2347,9 +2628,42 @@ def obtener_estadisticas_consolidadas(
             if a.get("docente_id") in ids_incluidos
         ]
         stats["total_aportes"] = len(aportes)
+        ids_con_aportes = set()
         for a in aportes:
             cat = a.get("categoria") or "Investigación"
             stats["distribucion_aportes"][cat] = stats["distribucion_aportes"].get(cat, 0) + 1
+            if a.get("docente_id"):
+                ids_con_aportes.add(str(a["docente_id"]))
+
+        # Consolidado de Diplomados y Cursos MOOC + Alertas de pendientes
+        mapa_dip_all = _obtener_mapa_diplomados_masivo(client)
+        doc_por_id = {str(d.get("id")): d for d in docentes_incluidos if d.get("id")}
+        ids_con_dip = set()
+        for did, dip_items in mapa_dip_all.items():
+            if did not in doc_por_id:
+                continue
+            cen_d = doc_por_id[did].get("centro_descripcion") or "Sin especificar"
+            for dip in dip_items:
+                stats["total_diplomados_mooc"] += 1
+                ids_con_dip.add(did)
+                tipo_d = str(dip.get("tipo") or "Diplomado")
+                if tipo_d == "Curso MOOC":
+                    stats["total_moocs"] += 1
+                else:
+                    stats["total_diplomados"] += 1
+                stats["distribucion_diplomados_tipo"][tipo_d] = (
+                    stats["distribucion_diplomados_tipo"].get(tipo_d, 0) + 1
+                )
+                stats["distribucion_diplomados_centro"][cen_d] = (
+                    stats["distribucion_diplomados_centro"].get(cen_d, 0) + 1
+                )
+                if str(dip.get("soporte_url") or "").strip():
+                    stats["diplomados_con_soporte"] += 1
+
+        stats["docentes_con_diplomados_mooc"] = len(ids_con_dip)
+        stats["docentes_sin_soporte_ingles"] = max(stats["total_docentes"] - stats["docentes_con_soporte_ingles"], 0)
+        stats["docentes_sin_aportes"] = max(stats["total_docentes"] - len(ids_con_aportes), 0)
+        stats["docentes_sin_diplomados_mooc"] = max(stats["total_docentes"] - len(ids_con_dip), 0)
 
     except Exception:
         pass

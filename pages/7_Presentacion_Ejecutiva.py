@@ -182,12 +182,22 @@ def _render_slide(clave: str) -> None:
                 st.markdown(f"**{idx_h}.** {h}")
 
         elif clave == "docentes":
-            st.markdown("## 👨‍🏫 Planta Docente, Formación y Competencia en Inglés")
-            d1, d2, d3, d4 = st.columns(4)
+            st.markdown("## 👨‍🏫 Planta Docente, Formación, Diplomados/MOOC e Inglés")
+            d1, d2, d3, d4, d5 = st.columns(5)
             d1.metric("Docentes Activos ('A')", int(st_doc.get("total_docentes", 0)))
             d2.metric("Horas Vinculación", f"{int(st_doc.get('total_horas_vinculacion', 0)):,}".replace(",", "."))
             d3.metric("Títulos de Posgrado", int(st_doc.get("total_posgrados", 0)))
-            d4.metric("Con Soporte Inglés Drive", int(st_doc.get("docentes_con_soporte_ingles", 0)))
+            d4.metric(
+                "Diplomados / MOOC",
+                int(st_doc.get("total_diplomados_mooc", 0)),
+                f"{int(st_doc.get('docentes_con_diplomados_mooc', 0))} doc. cualificados",
+            )
+            d5.metric(
+                "Con Soporte Inglés Drive",
+                int(st_doc.get("docentes_con_soporte_ingles", 0)),
+                f"{int(st_doc.get('docentes_sin_soporte_ingles', 0))} pendientes",
+                delta_color="off",
+            )
 
             cg1, cg2 = st.columns(2)
             with cg1:

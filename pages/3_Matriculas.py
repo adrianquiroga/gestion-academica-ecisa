@@ -22,6 +22,7 @@ import plotly.express as px
 import streamlit as st
 from src.db.client import verificar_configuracion_supabase
 import src.services.chat_matriculas_svc as _chat_mat_svc
+import src.services.excel_svc as _excel_svc
 from src.services.matriculas_svc import (
     consultar_matriculas_paginadas,
     detectar_archivos_actas_locales,
@@ -34,8 +35,10 @@ import src.utils.auth as _auth_mod
 
 importlib.reload(_auth_mod)
 importlib.reload(_chat_mat_svc)
+importlib.reload(_excel_svc)
 es_admin = _auth_mod.es_admin
 renderizar_barra_sesion_y_login = _auth_mod.renderizar_barra_sesion_y_login
+generar_excel_matriculas = _excel_svc.generar_excel_matriculas
 
 PREGUNTAS_RAPIDAS_MATRICULAS = _chat_mat_svc.PREGUNTAS_RAPIDAS_MATRICULAS
 fijar_analisis_oficial_matriculas = _chat_mat_svc.fijar_analisis_oficial_matriculas
@@ -150,7 +153,7 @@ if usuario_es_admin:
 # =============================================================================
 # 1. SELECTOR GLOBAL DE AÑO Y MÉTRICAS CLAVE (KPIs)
 # =============================================================================
-col_filtro_global, col_pdf_global = st.columns([3, 1.3])
+col_filtro_global, col_pdf_global, col_xlsx_global = st.columns([2.2, 1.15, 1.15])
 with col_filtro_global:
     filtro_anio_kpi = st.radio(
         "Seleccionar Vista de Año de Actas:",
@@ -170,11 +173,25 @@ with col_pdf_global:
         analisis_oficial=str(config_chat_mat.get("analisis_publicado") or ""),
     )
     st.download_button(
-        label="📥 Descargar Informe Matrículas (PDF)",
+        label="📥 Informe Matrículas (PDF)",
         data=pdf_matriculas_bytes,
         file_name=f"Informe_Matriculas_{filtro_anio_kpi}.pdf",
         mime="application/pdf",
         type="primary",
+        use_container_width=True,
+    )
+
+with col_xlsx_global:
+    st.write("")
+    excel_mat_bytes = generar_excel_matriculas(
+        stats=stats,
+        filtro_anio=filtro_anio_kpi,
+    )
+    st.download_button(
+        label="📊 Exportar Excel (.xlsx)",
+        data=excel_mat_bytes,
+        file_name=f"Informe_Matriculas_{filtro_anio_kpi}_ECISA.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         use_container_width=True,
     )
 

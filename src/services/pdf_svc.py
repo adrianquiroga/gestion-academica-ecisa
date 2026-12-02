@@ -422,7 +422,14 @@ def generar_pdf_informe_consolidado(
     total_estudios = int(stats.get("total_estudios", 0))
     total_posgrados = int(stats.get("total_posgrados", 0))
     total_aportes = int(stats.get("total_aportes", 0))
+    total_dip_mooc = int(stats.get("total_diplomados_mooc", 0))
+    total_dip = int(stats.get("total_diplomados", 0))
+    total_mooc = int(stats.get("total_moocs", 0))
+    docs_con_dip = int(stats.get("docentes_con_diplomados_mooc", 0))
     con_soporte_ing = int(stats.get("docentes_con_soporte_ingles", 0))
+    sin_soporte_ing = int(stats.get("docentes_sin_soporte_ingles", max(total_docentes - con_soporte_ing, 0)))
+    sin_aportes = int(stats.get("docentes_sin_aportes", 0))
+    sin_dip_mooc = int(stats.get("docentes_sin_diplomados_mooc", max(total_docentes - docs_con_dip, 0)))
     total_horas = int(stats.get("total_horas_vinculacion", 0))
     suma_vinculacion = float(stats.get("suma_total_vinculacion", 0.0))
 
@@ -445,9 +452,10 @@ def generar_pdf_informe_consolidado(
         ),
         ("Total Horas Contratadas en Resoluciones:", f"{total_horas:,}".replace(",", ".")),
         ("Valor Total Consolidado de Vinculacion:", _formatear_moneda(suma_vinculacion)),
-        ("Docentes con Certificado de Ingles en Drive:", f"{con_soporte_ing} de {total_docentes}"),
+        ("Docentes con Certificado de Ingles en Drive:", f"{con_soporte_ing} de {total_docentes} (Pendientes: {sin_soporte_ing})"),
         ("Total de Titulos Academicos Desglosados:", f"{total_estudios} ({total_posgrados} de Posgrado)"),
-        ("Total de Aportes Academicos Registrados:", str(total_aportes)),
+        ("Diplomados y Cursos MOOC Registrados:", f"{total_dip_mooc} ({total_dip} Diplomados / {total_mooc} MOOC | {docs_con_dip} docentes; Pendientes: {sin_dip_mooc})"),
+        ("Total de Aportes Academicos Registrados:", f"{total_aportes} (Docentes sin aportes: {sin_aportes})"),
     ]
     for k, v in kpis:
         pdf.set_font("Helvetica", "B", 8.5)
@@ -1404,13 +1412,20 @@ def generar_pdf_presentacion_ejecutiva(
     # -------------------------------------------------------------------------
     if "docentes" in activas:
         pdf.nueva_lamina(
-            "PLANTA DOCENTE, FORMACION Y NIVEL DE INGLES (MCER)",
-            "Distribucion de vinculacion, posgrados, certificacion de ingles y presencia territorial por centro",
+            "PLANTA DOCENTE, FORMACION, DIPLOMADOS/MOOC E INGLES (MCER)",
+            "Distribucion de vinculacion, posgrados, cualificacion en diplomados/MOOC, certificacion de ingles y centros",
         )
-        pdf.tarjeta_kpi(12, 27, 65, 28, "DOCENTES ACTIVOS", str(int(st_doc.get("total_docentes", 0))), f"{int(st_doc.get('total_docentes_vigentes_hoy', 0))} con contrato vigente hoy")
-        pdf.tarjeta_kpi(81, 27, 65, 28, "HORAS VINCULACION", f"{int(st_doc.get('total_horas_vinculacion', 0)):,}".replace(",", "."), "Total horas contratadas", (2, 132, 199))
-        pdf.tarjeta_kpi(150, 27, 65, 28, "TITULOS POSGRADO", str(int(st_doc.get("total_posgrados", 0))), f"Total estudios: {int(st_doc.get('total_estudios', 0))}", (14, 116, 144))
-        pdf.tarjeta_kpi(219, 27, 66, 28, "SOPORTE INGLES DRIVE", str(int(st_doc.get("docentes_con_soporte_ingles", 0))), "Certificados cargados en Drive", (22, 163, 74))
+        tot_dip_p = int(st_doc.get("total_diplomados_mooc", 0))
+        docs_dip_p = int(st_doc.get("docentes_con_diplomados_mooc", 0))
+        tarjetas_doc = [
+            ("DOCENTES ACTIVOS", str(int(st_doc.get("total_docentes", 0))), f"{int(st_doc.get('total_docentes_vigentes_hoy', 0))} vigentes hoy", (0, 75, 135)),
+            ("HORAS VINCULACION", f"{int(st_doc.get('total_horas_vinculacion', 0)):,}".replace(",", "."), "Total horas contratadas", (2, 132, 199)),
+            ("TITULOS POSGRADO", str(int(st_doc.get("total_posgrados", 0))), f"Total estudios: {int(st_doc.get('total_estudios', 0))}", (14, 116, 144)),
+            ("DIPLOMADOS / MOOC", str(tot_dip_p), f"{docs_dip_p} docentes cualificados", (124, 58, 237)),
+            ("SOPORTE INGLES DRIVE", str(int(st_doc.get("docentes_con_soporte_ingles", 0))), f"Pendientes: {int(st_doc.get('docentes_sin_soporte_ingles', 0))}", (22, 163, 74)),
+        ]
+        for idx, (e, v, d, col) in enumerate(tarjetas_doc):
+            pdf.tarjeta_kpi(12 + idx * 55.5, 27, 52.5, 28, e, v, d, color_borde=col)
 
         dist_ing = [(k, v) for k, v in (st_doc.get("distribucion_ingles") or {}).items() if v > 0]
         dist_ing.sort(key=lambda x: x[1], reverse=True)

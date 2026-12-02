@@ -31,11 +31,14 @@ from src.services.creditos_svc import (
     sincronizar_data_ecisa_a_supabase,
 )
 import src.services.chat_ecisa_svc as _chat_svc
+import src.services.excel_svc as _excel_svc
 from src.services.pdf_svc import generar_pdf_informe_creditos_ecisa
 import src.utils.auth as _auth_mod
 
 importlib.reload(_chat_svc)
+importlib.reload(_excel_svc)
 importlib.reload(_auth_mod)
+generar_excel_creditos_ecisa = _excel_svc.generar_excel_creditos_ecisa
 PREGUNTAS_RAPIDAS_ECISA = _chat_svc.PREGUNTAS_RAPIDAS_ECISA
 fijar_analisis_oficial_ecisa = _chat_svc.fijar_analisis_oficial_ecisa
 guardar_config_chat_ecisa = _chat_svc.guardar_config_chat_ecisa
@@ -133,7 +136,7 @@ if df_base.empty:
 # =============================================================================
 st.markdown("### 🔎 Filtros por Centro (`nombrecead`) y Programa (`pro_descripcion`)")
 
-f_cead, f_prog, f_snies, f_pdf = st.columns([1.4, 1.8, 1.0, 1.2])
+f_cead, f_prog, f_snies, f_pdf, f_xlsx = st.columns([1.25, 1.55, 0.9, 1.0, 1.0])
 
 ceads_unicos = sorted(df_base["nombrecead"].dropna().unique().tolist())
 progs_unicos = sorted(df_base["pro_descripcion"].dropna().unique().tolist())
@@ -163,11 +166,22 @@ with f_pdf:
         analisis_oficial=str(config_chat.get("analisis_publicado") or ""),
     )
     st.download_button(
-        label="📥 Descargar Informe PDF",
+        label="📥 Informe PDF",
         data=pdf_bytes,
         file_name="Informe_Creditos_Proyectados_vs_Realizados_2026_ECISA.pdf",
         mime="application/pdf",
         type="primary",
+        use_container_width=True,
+    )
+
+with f_xlsx:
+    st.write("")
+    excel_cred_bytes = generar_excel_creditos_ecisa(resumen)
+    st.download_button(
+        label="📊 Excel (.xlsx)",
+        data=excel_cred_bytes,
+        file_name="Proyeccion_Creditos_2026_ECISA.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         use_container_width=True,
     )
 
