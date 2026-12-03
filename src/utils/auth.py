@@ -126,12 +126,22 @@ def obtener_credenciales_admin() -> Tuple[str, str]:
         return "admin", "admin2026"
 
 
+def obtener_credenciales_consulta() -> Tuple[str, str]:
+    """Obtiene el usuario y contraseña del perfil Solo Consulta desde `st.secrets` o valores por defecto."""
+    try:
+        user = str(st.secrets.get("CONSULTA_USER", "consulta")).strip()
+        pwd = str(st.secrets.get("CONSULTA_PASS", "consulta2026")).strip()
+        return (user or "consulta"), (pwd or "consulta2026")
+    except Exception:
+        return "consulta", "consulta2026"
+
+
 def inicializar_estado_sesion() -> None:
     """Inicializa las variables de sesión de autenticación en `st.session_state`."""
     defaults = {
         "autenticado": False,
-        "rol_usuario": None,          # 'admin' o 'docente'
-        "usuario_login": None,        # 'admin' o número de documento del docente
+        "rol_usuario": None,          # 'admin', 'consulta' o 'docente'
+        "usuario_login": None,        # 'admin', 'consulta' o número de documento del docente
         "nombre_usuario": None,
         "docente_autenticado": None,  # dict del docente cuando rol == 'docente'
         "docente_actual": None,       # dict del docente cargado en el formulario de edición
@@ -153,6 +163,11 @@ def cerrar_sesion() -> None:
         "docente_actual",
         "forzar_cambio_clave",
         "criterio_ultimo",
+        "backup_bd_generado",
+        "backup_bd_conteos",
+        "backup_restore_preview",
+        "backup_restore_firma",
+        "backup_restore_resultado",
     ]:
         if k in st.session_state:
             st.session_state[k] = False if k in {"autenticado", "forzar_cambio_clave"} else None
@@ -186,6 +201,20 @@ def autenticar_usuario(usuario: str, clave: str) -> Tuple[bool, str]:
             st.session_state["forzar_cambio_clave"] = False
             return True, "Bienvenido, Administrador."
         return False, "Contraseña de Administrador incorrecta."
+
+    # 1B. Verificar si es el Usuario Solo Consulta (lectura sin escritura)
+    consulta_user, consulta_pass = obtener_credenciales_consulta()
+    if user_clean.lower() == consulta_user.lower():
+        if pass_clean == consulta_pass:
+            st.session_state["autenticado"] = True
+            st.session_state["rol_usuario"] = "consulta"
+            st.session_state["usuario_login"] = consulta_user
+            st.session_state["nombre_usuario"] = "Usuario Solo Consulta"
+            st.session_state["docente_autenticado"] = None
+            st.session_state["docente_actual"] = None
+            st.session_state["forzar_cambio_clave"] = False
+            return True, "Bienvenido(a), modo Solo Consulta activado."
+        return False, "Contraseña de Usuario Solo Consulta incorrecta."
 
     # 2. Verificar si es un Docente (por número de cédula)
     client = get_supabase_client()
@@ -406,6 +435,11 @@ def renderizar_barra_sesion_y_login(modulo_actual: Optional[str] = None) -> bool
 
                 if rol == "admin":
                     st.success(f"👑 **Rol:** Administrador\n\n**Usuario:** `{login_id}`")
+                elif rol == "consulta":
+                    st.info(
+                        f"👁️ **Rol:** Solo Consulta (Lectura)\n\n**Usuario:** `{login_id}`\n\n"
+                        "Puedes consultar tableros, detalles y descargar reportes sin modificar datos."
+                    )
                 else:
                     st.info(f"👨‍🏫 **Docente:** {nombre}\n\n**Cédula:** `{login_id}`")
 
@@ -446,13 +480,14 @@ def renderizar_barra_sesion_y_login(modulo_actual: Optional[str] = None) -> bool
                     st.markdown(
                         """
                         * **👨‍🏫 Docentes:** Ingresa tu **número de cédula** como Usuario y como Contraseña inicial (luego podrás cambiar tu clave en el menú lateral).
+                        * **👁️ Solo Consulta:** Ingresa con el usuario de solo lectura (`consulta`) para ver tableros, consultar información y descargar reportes sin modificar datos.
                         * **👑 Administrador:** Ingresa con tus credenciales de administración (`admin`).
                         """
                     )
                     with st.form("form_login_principal", clear_on_submit=False):
                         inp_user = st.text_input(
-                            "Usuario (Cédula del Docente o `admin`)",
-                            placeholder="Ej: 72142321 o admin",
+                            "Usuario (Cédula del Docente, `consulta` o `admin`)",
+                            placeholder="Ej: 72142321, consulta o admin",
                         )
                         inp_pass = st.text_input(
                             "Contraseña (Inicialmente tu número de cédula)",
@@ -497,3 +532,13 @@ def renderizar_barra_sesion_y_login(modulo_actual: Optional[str] = None) -> bool
 def es_admin() -> bool:
     """Retorna True únicamente si el usuario autenticado tiene rol `admin`."""
     return bool(st.session_state.get("autenticado") and st.session_state.get("rol_usuario") == "admin")
+
+
+def es_consulta() -> bool:
+    """Retorna True únicamente si el usuario autenticado tiene rol `consulta` (solo lectura)."""
+    return bool(st.session_state.get("autenticado") and st.session_state.get("rol_usuario") == "consulta")
+
+
+def puede_consultar_todo() -> bool:
+    """Retorna True para usuarios con acceso de lectura global (`admin` o `consulta`)."""
+    return es_admin() or es_consulta()

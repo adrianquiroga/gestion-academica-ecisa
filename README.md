@@ -68,8 +68,9 @@ Diseñado para operar dentro del límite de **1 GB de RAM** de Streamlit Communi
 │   └── google_apps_script_bridge.gs      # Puente Web App para carga de soportes a Google Drive
 ├── src/
 │   ├── db/
-│   │   ├── client.py                     # Cliente singleton de Supabase
-│   │   └── schema.sql                    # Esquema PostgreSQL completo e idempotente
+│   │   ├── client.py                     # Cliente singleton de Supabase (clave privada servidor)
+│   │   ├── schema.sql                    # Esquema PostgreSQL completo e idempotente (con RLS)
+│   │   └── enable_rls.sql                # Migración de seguridad para habilitar RLS en BD existente
 │   ├── services/
 │   │   ├── docentes_svc.py               # Docentes, estudios, Diplomados/MOOC, aportes, pendientes
 │   │   ├── drive_svc.py                  # Integración con puente de Google Drive
@@ -103,20 +104,23 @@ Diseñado para operar dentro del límite de **1 GB de RAM** de Streamlit Communi
    ```
 
 2. **Configurar la base de datos en Supabase:**
-   - Abrir el **SQL Editor** de tu proyecto en Supabase y ejecutar el archivo [`src/db/schema.sql`](src/db/schema.sql).
-   - El script es idempotente y crea/actualiza las tablas: `docentes`, `docente_estudios`, `docente_diplomados_mooc`, `docente_aportes`, `matriculas`, `homologaciones`, `proyeccion_creditos_ecisa` y `chat_ecisa_config`.
+   - Abrir el **SQL Editor** de tu proyecto en Supabase y ejecutar el archivo [`src/db/schema.sql`](src/db/schema.sql) (si ya tienes las tablas creadas y quieres activar **Row-Level Security**, ejecuta [`src/db/enable_rls.sql`](src/db/enable_rls.sql)).
+   - El script es idempotente, crea/actualiza las tablas (`docentes`, `docente_estudios`, `docente_diplomados_mooc`, `docente_aportes`, `matriculas`, `homologaciones`, `proyeccion_creditos_ecisa`, `chat_ecisa_config`), habilita **RLS** y restringe el acceso únicamente a `service_role`.
 
 3. **Configurar credenciales:**
    - Copiar `.streamlit/secrets.toml.example` a `.streamlit/secrets.toml` y completar los valores:
      ```toml
      SUPABASE_URL = "https://tu-proyecto.supabase.co"
-     SUPABASE_KEY = "tu-anon-o-service-key"
+     # Usar clave privada de servidor: Secret key (sb_secret_...) o legacy service_role
+     SUPABASE_KEY = "sb_secret_..."
 
      APPS_SCRIPT_URL = "https://script.google.com/macros/s/.../exec"
      DRIVE_API_TOKEN = "tu-token-seguro"
 
      ADMIN_USER = "admin"
      ADMIN_PASS = "tu-clave-admin"
+     CONSULTA_USER = "consulta"
+     CONSULTA_PASS = "tu-clave-consulta"
 
      # Opcional: habilita Google Gemini en los Chats Analíticos (sin clave usa Motor Local)
      # GEMINI_API_KEY = "AIzaSy..."
@@ -139,5 +143,6 @@ Diseñado para operar dentro del límite de **1 GB de RAM** de Streamlit Communi
 
 ## 🔐 Roles de Acceso
 
-- **Administrador (`ADMIN_USER`):** acceso total a importación de Excel, directorio completo de docentes, tablero de Diplomados/MOOC, módulo de Docentes Pendientes y correos, explorador paginado de estudiantes, configuración/contexto de los chats y exportación PDF/Excel.
+- **Administrador (`ADMIN_USER`):** acceso total a importación de Excel, directorio completo de docentes, tablero de Diplomados/MOOC, módulo de Docentes Pendientes y correos, explorador paginado de estudiantes, configuración/contexto de los chats, **Respaldo y Restauración de Base de Datos (Backup/Restore)** y exportación PDF/Excel.
+- **Solo Consulta (`CONSULTA_USER`, por defecto `consulta` / `consulta2026`):** acceso de lectura global a todos los módulos, directorio docente, fichas PDF individuales, explorador de actas, homologaciones, créditos ECISA, tablero de aportes, chats analíticos y presentación ejecutiva, **sin permisos de creación, edición, eliminación, carga de Excel, configuración de chats ni backup/restauración**.
 - **Docentes:** ingresan con su **número de documento** como usuario y contraseña inicial (con cambio de contraseña obligatorio/disponible en su perfil). Pueden actualizar su perfil, nivel de inglés y soportes en Drive, títulos, Diplomados/MOOC y aportes, y consultar indicadores globales y chats analíticos.

@@ -42,6 +42,7 @@ obtener_tablero_aportes_consolidado = _doc_svc.obtener_tablero_aportes_consolida
 generar_excel_tablero_aportes = _excel_svc.generar_excel_tablero_aportes
 generar_pdf_tablero_aportes = _pdf_svc.generar_pdf_tablero_aportes
 es_admin = _auth_mod.es_admin
+puede_consultar_todo = _auth_mod.puede_consultar_todo
 renderizar_barra_sesion_y_login = _auth_mod.renderizar_barra_sesion_y_login
 
 st.set_page_config(
@@ -54,7 +55,7 @@ st.set_page_config(
 if not renderizar_barra_sesion_y_login("6_tablero_aportes"):
     st.stop()
 
-usuario_es_admin = es_admin()
+usuario_es_admin = puede_consultar_todo()
 doc_sesion = st.session_state.get("docente_autenticado") or {}
 doc_sesion_id = str(doc_sesion.get("id") or "")
 

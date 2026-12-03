@@ -75,6 +75,7 @@ validar_url_soporte = _doc_svc.validar_url_soporte
 
 cambiar_clave_docente = _auth_mod.cambiar_clave_docente
 es_admin = _auth_mod.es_admin
+es_consulta = _auth_mod.es_consulta
 renderizar_barra_sesion_y_login = _auth_mod.renderizar_barra_sesion_y_login
 
 st.set_page_config(
@@ -90,6 +91,7 @@ if not renderizar_barra_sesion_y_login("1_registro"):
 st.title("👨‍🏫 Gestión de Perfil y Resoluciones Docentes")
 
 usuario_es_admin = es_admin()
+usuario_es_consulta = es_consulta()
 
 if "busqueda_realizada" not in st.session_state:
     st.session_state["busqueda_realizada"] = False
@@ -101,6 +103,11 @@ if usuario_es_admin:
         "**Modo Administrador (`admin`):** Puedes buscar y editar a cualquier docente por **documento, correo institucional o nombre**, "
         "o sincronizar la base de datos desde **`Resoluciones Docentes.xlsx`**."
     )
+elif usuario_es_consulta:
+    st.markdown(
+        "**👁️ Modo Solo Consulta (`consulta`):** Puedes buscar y consultar la hoja de vida institucional de cualquier docente, "
+        "ver sus títulos, diplomados/MOOC y aportes, y **descargar su Ficha PDF** en modo solo lectura (sin modificaciones)."
+    )
 else:
     st.markdown(
         "Bienvenido(a) a tu portal docente. Aquí puedes actualizar tu **nivel de inglés, adjuntar tus certificados en Google Drive**, "
@@ -110,6 +117,160 @@ else:
 ok_db, msg_db = verificar_configuracion_supabase()
 if not ok_db:
     st.error(f"⚠️ Base de datos no configurada: {msg_db}")
+    st.stop()
+
+# =============================================================================
+# MODO SOLO CONSULTA (LECTURA SIN EDICIÓN NI ELIMINACIÓN)
+# =============================================================================
+if usuario_es_consulta:
+    with st.container(border=True):
+        st.markdown("#### 🔍 Buscar Perfil Docente (Solo Lectura)")
+        col_c_in, col_c_btn, col_c_clr = st.columns([3, 1, 1])
+        with col_c_in:
+            crit_c = st.text_input(
+                "Documento, correo institucional o nombre del docente",
+                value=st.session_state.get("criterio_ultimo") or "",
+                placeholder="Ej: 72142321, correo@unad.edu.co o nombre del docente",
+                label_visibility="collapsed",
+                key="inp_busq_doc_consulta",
+            )
+        with col_c_btn:
+            btn_buscar_c = st.button("🔍 Buscar", type="primary", use_container_width=True, key="btn_busq_doc_consulta")
+        with col_c_clr:
+            btn_limpiar_c = st.button("🧹 Limpiar", use_container_width=True, key="btn_clr_doc_consulta")
+
+        if btn_limpiar_c:
+            st.session_state["docente_actual"] = None
+            st.session_state["criterio_ultimo"] = ""
+            st.rerun()
+
+        if btn_buscar_c:
+            st.session_state["criterio_ultimo"] = crit_c.strip()
+            doc_enc, msg_enc = buscar_docente(crit_c)
+            st.session_state["docente_actual"] = doc_enc
+            if doc_enc:
+                st.success(f"✅ {msg_enc}")
+            else:
+                st.info(f"ℹ️ {msg_enc}")
+
+    doc_c = st.session_state.get("docente_actual")
+    if not doc_c or not doc_c.get("id"):
+        st.info("🔎 Busca un docente arriba por cédula, correo o nombre para consultar su ficha en modo solo lectura.")
+        st.stop()
+
+    doc_c_id = doc_c["id"]
+    doc_c_num = doc_c.get("documento", "")
+    est_c = consolidar_estudios_docente(doc_c, obtener_estudios_docente(doc_c_id))
+    dip_c = obtener_diplomados_mooc_docente(doc_c_id)
+    apo_c = obtener_aportes_docente(doc_c_id)
+    prog_c = calcular_progreso_perfil_docente(doc_c, est_c, dip_c, apo_c)
+    pct_c = int(prog_c["porcentaje"])
+
+    with st.container(border=True):
+        cp1, cp2 = st.columns([2.2, 1.8])
+        with cp1:
+            st.markdown(f"🎯 Progreso del perfil de **{doc_c.get('nombre_completo', 'Docente')}**: **{pct_c}% completado**")
+            st.progress(pct_c / 100.0)
+        with cp2:
+            if prog_c["faltantes"]:
+                st.warning(f"⏳ **Pendiente:** {', '.join(prog_c['faltantes'])}")
+            else:
+                st.success("🏆 **Perfil 100% completo**")
+        st.caption(" &nbsp;|&nbsp; ".join(f"{'✅' if item['completo'] else '⬜'} {item['etiqueta']}" for item in prog_c["detalle"]))
+
+    cr1, cr2 = st.columns([3.2, 1])
+    with cr1:
+        est_badge_c = etiqueta_estado_docente(obtener_estado_efectivo_docente(doc_c))
+        st.success(
+            f"**Docente:** {doc_c.get('nombre_completo')} (`{doc_c_num}`) | "
+            f"**Estado:** `{est_badge_c}` | **Centro:** `{doc_c.get('centro_descripcion') or 'N/A'}` | "
+            f"**Inglés:** `{doc_c.get('nivel_ingles') or 'Sin certificar'}` | "
+            f"**Títulos:** `{len(est_c)}` | **Diplomados/MOOC:** `{len(dip_c)}` | **Aportes:** `{len(apo_c)}`"
+        )
+    with cr2:
+        pdf_c_bytes = generar_pdf_ficha_docente(
+            docente=doc_c,
+            estudios=est_c,
+            aportes=apo_c,
+            diplomados_mooc=dip_c,
+        )
+        st.download_button(
+            label="📄 Descargar Ficha en PDF",
+            data=pdf_c_bytes,
+            file_name=f"Ficha_Docente_{doc_c_num}.pdf",
+            mime="application/pdf",
+            type="primary",
+            use_container_width=True,
+            key="btn_dl_pdf_doc_consulta",
+        )
+
+    with st.container(border=True):
+        st.markdown("#### 👤 Información General y Vinculación (Solo Lectura)")
+        ci1, ci2, ci3 = st.columns(3)
+        with ci1:
+            st.markdown(f"**Documento:** `{doc_c_num}`")
+            st.markdown(f"**Correo Institucional:** `{doc_c.get('correo_institucional') or 'N/D'}`")
+            st.markdown(f"**Correo Personal:** `{doc_c.get('email_personal') or 'N/D'}`")
+            st.markdown(f"**Teléfono:** `{doc_c.get('telefono') or 'N/D'}`")
+            st.markdown(f"**Cumpleaños (MM-DD):** `{doc_c.get('cumpleanos_mes_dia') or 'N/D'}`")
+        with ci2:
+            st.markdown(f"**Nivel de Inglés:** `{doc_c.get('nivel_ingles') or 'Sin certificar'}`")
+            st.markdown(f"**Detalle Inglés:** {doc_c.get('detalle_ingles_original') or 'N/D'}")
+            st.markdown(f"**Nivel Formación Máx.:** `{doc_c.get('nivel_formacion_maximo') or 'N/D'}`")
+            st.markdown(f"**Modalidad / Horas:** `{doc_c.get('modalidad') or 'N/D'}` ({doc_c.get('horas_vinculacion') or 0} h)")
+            if doc_c.get("soporte_ingles_url"):
+                st.link_button("🔗 Ver Soporte de Inglés", url=doc_c["soporte_ingles_url"], use_container_width=True)
+        with ci3:
+            st.markdown(f"**Periodo Académico:** `{doc_c.get('periodo_academico') or 'N/D'}`")
+            st.markdown(f"**Centro / Zona:** `{doc_c.get('centro_descripcion') or 'N/D'}` / `{doc_c.get('zona_descripcion') or 'N/D'}`")
+            st.markdown(f"**Programa:** {doc_c.get('programa_descripcion') or 'N/D'}")
+            st.markdown(f"**Resolución:** `{doc_c.get('resolucion_numero') or 'S/N'}` ({doc_c.get('resolucion_fecha') or 'N/D'})")
+            st.markdown(f"**Vigencia:** `{doc_c.get('fecha_inicio') or 'N/D'}` a `{doc_c.get('fecha_termina') or 'N/D'}`")
+
+    t_c_est, t_c_dip, t_c_apo = st.tabs(
+        [
+            f"🎓 Formación Académica ({len(est_c)})",
+            f"📜 Diplomados y Cursos MOOC ({len(dip_c)})",
+            f"🚀 Aportes Académicos ({len(apo_c)})",
+        ]
+    )
+    with t_c_est:
+        if not est_c:
+            st.info("Sin títulos registrados para este docente.")
+        else:
+            for e in est_c:
+                with st.container(border=True):
+                    st.markdown(f"**{e.get('nivel_formacion')}** — {e.get('titulo_obtenido')}")
+                    st.caption(f"🏛️ {e.get('universidad')} | 📅 Año: {e.get('anio_graduacion') or 'N/A'}")
+    with t_c_dip:
+        if not dip_c:
+            st.info("Sin diplomados ni cursos MOOC registrados para este docente.")
+        else:
+            for d in dip_c:
+                with st.container(border=True):
+                    st.markdown(f"**[{d.get('tipo', 'Diplomado')}]** {d.get('nombre')}")
+                    st.caption(f"📅 Fecha: {d.get('fecha_realizacion') or 'N/A'}")
+                    if d.get("soporte_url"):
+                        st.link_button("📎 Ver Soporte", url=d["soporte_url"])
+    with t_c_apo:
+        if not apo_c:
+            st.info("Sin aportes registrados para este docente.")
+        else:
+            for a in apo_c:
+                with st.container(border=True):
+                    sub = f" — {a.get('subcategoria')}" if a.get("subcategoria") else ""
+                    tit = f": {a.get('titulo_aporte')}" if a.get("titulo_aporte") else ""
+                    st.markdown(f"**{a.get('categoria')}{sub}**{tit}")
+                    st.caption(
+                        f"🗓️ Periodo: {a.get('periodo_academico') or 'N/D'} | "
+                        f"📅 Fecha: {a.get('fecha_realizacion') or 'N/D'} | "
+                        f"👥 Beneficiarios: {a.get('beneficiarios') if a.get('beneficiarios') is not None else 'N/D'}"
+                    )
+                    if a.get("descripcion"):
+                        st.write(a["descripcion"])
+                    if a.get("soporte_url"):
+                        st.link_button("📎 Ver Evidencia / Soporte", url=a["soporte_url"])
+
     st.stop()
 
 # Si el usuario autenticado es un docente, cargamos su propio perfil automáticamente

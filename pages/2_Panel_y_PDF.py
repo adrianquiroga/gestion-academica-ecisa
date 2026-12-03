@@ -46,6 +46,7 @@ generar_excel_panel_docente = _excel_svc.generar_excel_panel_docente
 generar_pdf_ficha_docente = _pdf_svc.generar_pdf_ficha_docente
 generar_pdf_informe_consolidado = _pdf_svc.generar_pdf_informe_consolidado
 es_admin = _auth_mod.es_admin
+puede_consultar_todo = _auth_mod.puede_consultar_todo
 renderizar_barra_sesion_y_login = _auth_mod.renderizar_barra_sesion_y_login
 
 st.set_page_config(
@@ -72,6 +73,7 @@ with c_refresh:
         st.rerun()
 
 usuario_es_admin = es_admin()
+usuario_puede_consultar = puede_consultar_todo()
 
 ok_db, msg_db = verificar_configuracion_supabase()
 if not ok_db:
@@ -143,7 +145,7 @@ k4.metric("🌐 Soporte Inglés Drive", stats["docentes_con_soporte_ingles"], de
 k5.metric("📜 Diplomados / MOOC", int(stats.get("total_diplomados_mooc", 0)), delta=f"{docs_con_dip_kpi} doc. ({pct_dip_kpi:.0f}%)", delta_color="off")
 k6.metric("🚀 Total Aportes", stats["total_aportes"], delta=f"{stats.get('docentes_sin_aportes', 0)} sin aportes", delta_color="off")
 
-if usuario_es_admin:
+if usuario_puede_consultar:
     c_dr1, c_dr2 = st.columns(2)
     with c_dr1:
         st.link_button(
@@ -222,15 +224,15 @@ st.divider()
 # =============================================================================
 # 3. SECCIÓN EXCLUSIVA PARA ADMINISTRADOR: DIRECTORIO DE DOCENTES Y RESOLUCIONES (101 RESULTADOS)
 # =============================================================================
-if not usuario_es_admin:
+if not usuario_puede_consultar:
     st.info(
-        "🔒 **Acceso Restringido:** La consulta del **Directorio de Docentes y Resoluciones (101 resultados)** "
-        "está reservada exclusivamente para el usuario **Administrador (`admin`)**. "
+        "🔒 **Acceso Restringido:** La consulta del **Directorio de Docentes y Resoluciones** "
+        "está reservada para los perfiles **Administrador (`admin`)** y **Solo Consulta (`consulta`)**. "
         "Como docente, puedes consultar y descargar tu propia Ficha Individual en la pestaña **1. Registro Docente**."
     )
     st.stop()
 
-st.markdown("### 🔎 Filtros de Consulta y Exportación Consolidada (Exclusivo Administrador)")
+st.markdown("### 🔎 Filtros de Consulta y Exportación Consolidada")
 
 f0, f1, f2, f3, f4, f5 = st.columns([1.05, 1, 1.15, 1.15, 0.95, 1])
 

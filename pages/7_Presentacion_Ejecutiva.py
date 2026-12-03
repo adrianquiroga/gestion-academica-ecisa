@@ -41,6 +41,7 @@ SLIDES_DISPONIBLES = _pres_svc.SLIDES_DISPONIBLES
 recopilar_datos_presentacion_integral = _pres_svc.recopilar_datos_presentacion_integral
 generar_pdf_presentacion_ejecutiva = _pdf_svc.generar_pdf_presentacion_ejecutiva
 es_admin = _auth_mod.es_admin
+puede_consultar_todo = _auth_mod.puede_consultar_todo
 renderizar_barra_sesion_y_login = _auth_mod.renderizar_barra_sesion_y_login
 
 st.set_page_config(
@@ -54,6 +55,7 @@ if not renderizar_barra_sesion_y_login("7_presentacion"):
     st.stop()
 
 usuario_es_admin = es_admin()
+usuario_puede_consultar = puede_consultar_todo()
 
 c_title, c_refresh = st.columns([4, 1])
 with c_title:
@@ -234,7 +236,7 @@ def _render_slide(clave: str) -> None:
                     fig_ac.update_layout(showlegend=False, height=340, margin=dict(t=45, b=20, l=20, r=20))
                     st.plotly_chart(fig_ac, use_container_width=True, key="pres_fig_apo_cat")
                 with ca2:
-                    if usuario_es_admin and df_res_doc is not None and not df_res_doc.empty:
+                    if usuario_puede_consultar and df_res_doc is not None and not df_res_doc.empty:
                         top_d = df_res_doc[df_res_doc["total_participaciones"] > 0].head(10).sort_values("total_participaciones")
                         fig_ad = px.bar(top_d, x="total_participaciones", y="nombre_completo", orientation="h", text="total_participaciones", title="Top Docentes por Participación (Titular + Colaborador)")
                         fig_ad.update_layout(height=340, margin=dict(t=45, b=20, l=20, r=20), yaxis_title="")

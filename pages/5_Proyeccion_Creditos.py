@@ -76,53 +76,56 @@ if not ok_db:
     st.error(f"⚠️ Base de datos no configurada: {msg_db}")
     st.stop()
 
+usuario_es_admin = es_admin()
+
 df_base = obtener_datos_creditos_ecisa()
 
 # =============================================================================
-# 0. PANEL DE CARGA / SINCRONIZACIÓN DE `data ECISA.xlsx`
+# 0. PANEL DE CARGA / SINCRONIZACIÓN DE `data ECISA.xlsx` (SOLO ADMIN)
 # =============================================================================
-with st.expander(
-    "📥 Cargar / Sincronizar Archivo `data ECISA.xlsx` (Campos: `codigo_real_snies`, `pro_descripcion`, `nombrecead`, `proy_zon`, `creditos`)",
-    expanded=df_base.empty,
-):
-    col_loc, col_up = st.columns(2)
+if usuario_es_admin:
+    with st.expander(
+        "📥 Cargar / Sincronizar Archivo `data ECISA.xlsx` (Solo Admin — Campos: `codigo_real_snies`, `pro_descripcion`, `nombrecead`, `proy_zon`, `creditos`)",
+        expanded=df_base.empty,
+    ):
+        col_loc, col_up = st.columns(2)
 
-    with col_loc:
-        if RUTA_DATA_ECISA_DEFECTO.exists():
-            st.info(f"📂 Archivo detectado en la carpeta del proyecto: **`{RUTA_DATA_ECISA_DEFECTO}`**")
-            if st.button(
-                "🚀 Sincronizar `data ECISA.xlsx` local con Supabase",
-                type="primary",
-                use_container_width=True,
-            ):
-                with st.spinner("Sincronizando proyección y ejecución de créditos 2026 en Supabase..."):
-                    ok_s, n_s, msg_s = sincronizar_data_ecisa_a_supabase(None)
-                if ok_s:
-                    st.success(f"✅ {msg_s}")
-                    st.rerun()
-                else:
-                    st.error(f"❌ {msg_s}")
-        else:
-            st.warning(
-                "No se detectó `data ECISA.xlsx` en la carpeta `C:\\PROYECTOS\\U APLICATIVO`. "
-                "Puedes pegarlo en esa carpeta o seleccionarlo directamente en el cuadro de la derecha 👉."
+        with col_loc:
+            if RUTA_DATA_ECISA_DEFECTO.exists():
+                st.info(f"📂 Archivo detectado en la carpeta del proyecto: **`{RUTA_DATA_ECISA_DEFECTO}`**")
+                if st.button(
+                    "🚀 Sincronizar `data ECISA.xlsx` local con Supabase",
+                    type="primary",
+                    use_container_width=True,
+                ):
+                    with st.spinner("Sincronizando proyección y ejecución de créditos 2026 en Supabase..."):
+                        ok_s, n_s, msg_s = sincronizar_data_ecisa_a_supabase(None)
+                    if ok_s:
+                        st.success(f"✅ {msg_s}")
+                        st.rerun()
+                    else:
+                        st.error(f"❌ {msg_s}")
+            else:
+                st.warning(
+                    "No se detectó `data ECISA.xlsx` en la carpeta `C:\\PROYECTOS\\U APLICATIVO`. "
+                    "Puedes pegarlo en esa carpeta o seleccionarlo directamente en el cuadro de la derecha 👉."
+                )
+
+        with col_up:
+            excel_subido = st.file_uploader(
+                "Selecciona o arrastra aquí tu archivo `data ECISA.xlsx`:",
+                type=["xlsx", "xls"],
+                key="uploader_data_ecisa",
             )
-
-    with col_up:
-        excel_subido = st.file_uploader(
-            "Selecciona o arrastra aquí tu archivo `data ECISA.xlsx`:",
-            type=["xlsx", "xls"],
-            key="uploader_data_ecisa",
-        )
-        if excel_subido is not None:
-            if st.button("📥 Procesar y Guardar `data ECISA.xlsx` en Supabase", type="primary", use_container_width=True):
-                with st.spinner("Procesando archivo y guardando en Supabase..."):
-                    ok_u, n_u, msg_u = sincronizar_data_ecisa_a_supabase(excel_subido)
-                if ok_u:
-                    st.success(f"✅ {msg_u}")
-                    st.rerun()
-                else:
-                    st.error(f"❌ {msg_u}")
+            if excel_subido is not None:
+                if st.button("📥 Procesar y Guardar `data ECISA.xlsx` en Supabase", type="primary", use_container_width=True):
+                    with st.spinner("Procesando archivo y guardando en Supabase..."):
+                        ok_u, n_u, msg_u = sincronizar_data_ecisa_a_supabase(excel_subido)
+                    if ok_u:
+                        st.success(f"✅ {msg_u}")
+                        st.rerun()
+                    else:
+                        st.error(f"❌ {msg_u}")
 
 if df_base.empty:
     st.info(

@@ -37,6 +37,7 @@ importlib.reload(_auth_mod)
 importlib.reload(_chat_mat_svc)
 importlib.reload(_excel_svc)
 es_admin = _auth_mod.es_admin
+puede_consultar_todo = _auth_mod.puede_consultar_todo
 renderizar_barra_sesion_y_login = _auth_mod.renderizar_barra_sesion_y_login
 generar_excel_matriculas = _excel_svc.generar_excel_matriculas
 
@@ -71,6 +72,7 @@ with c_refresh:
         st.rerun()
 
 usuario_es_admin = es_admin()
+usuario_puede_consultar = puede_consultar_todo()
 
 ok_db, msg_db = verificar_configuracion_supabase()
 if not ok_db:
@@ -456,14 +458,14 @@ st.divider()
 # =============================================================================
 # 3. EXPLORADOR PAGINADO DE ESTUDIANTES — EXCLUSIVO ADMINISTRADOR
 # =============================================================================
-if not usuario_es_admin:
+if not usuario_puede_consultar:
     st.info(
         "🔒 **Acceso Restringido:** El **Explorador Paginado de Actas de Matrícula (Consultas SQL Filtradas)** "
-        "con datos individuales de estudiantes está habilitado exclusivamente para el usuario **Administrador (`admin`)**."
+        "con datos individuales de estudiantes está habilitado para los perfiles **Administrador (`admin`)** y **Solo Consulta (`consulta`)**."
     )
     st.stop()
 
-st.markdown("### 🔎 Explorador Paginado de Actas de Matrícula (Consultas SQL Filtradas — Exclusivo Admin)")
+st.markdown("### 🔎 Explorador Paginado de Actas de Matrícula (Consultas SQL Filtradas)")
 
 f1, f2, f3, f4, f5 = st.columns([1, 1.2, 1.4, 1.1, 1.5])
 

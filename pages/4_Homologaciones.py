@@ -40,6 +40,7 @@ obtener_datos_homologaciones_2026 = _hom_svc.obtener_datos_homologaciones_2026
 sincronizar_homologaciones_a_supabase = _hom_svc.sincronizar_homologaciones_a_supabase
 generar_pdf_informe_homologaciones = _pdf_svc.generar_pdf_informe_homologaciones
 es_admin = _auth_mod.es_admin
+puede_consultar_todo = _auth_mod.puede_consultar_todo
 renderizar_barra_sesion_y_login = _auth_mod.renderizar_barra_sesion_y_login
 
 st.set_page_config(
@@ -71,6 +72,7 @@ with c_refresh:
         st.rerun()
 
 usuario_es_admin = es_admin()
+usuario_puede_consultar = puede_consultar_todo()
 
 ok_db, msg_db = verificar_configuracion_supabase()
 if not ok_db:
@@ -426,10 +428,10 @@ tab_det, tab_actores, tab_prog_cen = st.tabs(
 )
 
 with tab_det:
-    if not usuario_es_admin:
+    if not usuario_puede_consultar:
         st.info(
             "🔒 **Nota de Privacidad:** La consulta detallada con números de identificación de estudiantes "
-            "está reservada para el usuario **Administrador (`admin`)**."
+            "está reservada para los perfiles **Administrador (`admin`)** y **Solo Consulta (`consulta`)**."
         )
     else:
         if df_filtrado.empty:

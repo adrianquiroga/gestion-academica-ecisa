@@ -115,12 +115,15 @@ CREATE INDEX IF NOT EXISTS idx_docentes_periodo ON public.docentes (periodo_acad
 
 -- Trigger para actualizar automáticamente fecha_actualizacion en docentes
 CREATE OR REPLACE FUNCTION public.fn_actualizar_timestamp_docente()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
 BEGIN
     NEW.fecha_actualizacion = now();
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
 DROP TRIGGER IF EXISTS trg_docentes_fecha_actualizacion ON public.docentes;
 CREATE TRIGGER trg_docentes_fecha_actualizacion
@@ -372,11 +375,27 @@ CREATE TABLE IF NOT EXISTS public.chat_ecisa_config (
 );
 
 -- =============================================================================
--- PERMISOS PARA ROLES DE API DE SUPABASE (anon, authenticated, service_role)
+-- SEGURIDAD: ROW-LEVEL SECURITY (RLS) Y PERMISOS SOLO PARA BACKEND (`service_role`)
+-- Bloquea todo acceso público (`anon` / `authenticated`) y corrige `rls_disabled_in_public`.
+-- El servidor Streamlit debe conectarse con la clave privada (`sb_secret_...` / `service_role`).
 -- =============================================================================
-GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
-GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
-GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+ALTER TABLE public.docentes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.docente_estudios ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.docente_diplomados_mooc ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.docente_aportes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.matriculas ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.homologaciones ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.proyeccion_creditos_ecisa ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.chat_ecisa_config ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;
+
+GRANT USAGE ON SCHEMA public TO service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO service_role;
 
