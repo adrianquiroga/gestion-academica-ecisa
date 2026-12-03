@@ -11,10 +11,10 @@ https://gestion-academica-ecisa-bwmltfkcxtjyflkx7gga4p.streamlit.app/
 
 | Módulo | Archivo | Funcionalidades principales |
 |---|---|---|
-| **Inicio / Portal Principal** | `app.py` | Diagnóstico de conexión (Supabase + Google Drive), **alertas tempranas de docentes pendientes** (Admin), **barra de progreso de perfil** (Docente) y acceso rápido a los 7 módulos. |
-| **1. Registro Docente** | `pages/1_Registro_Docente.py` | Perfil docente, resoluciones UNAD, nivel de inglés (MCER) con carga a Drive, **barra visual de progreso del perfil (0%–100%)**, gestión de **Títulos Académicos**, **Diplomados y Cursos MOOC** (con carga directa a Drive o enlace opcional) y **Aportes** (7 categorías, subcategorías, beneficiarios y colaboradores), además de sincronización de `Resoluciones Docentes.xlsx` y descarga de **Ficha PDF individual**. |
+| **Inicio / Portal Principal** | `app.py` | Diagnóstico de conexión (Supabase + Google Drive), **alertas tempranas de docentes pendientes** (Admin / Consulta), **panel de Respaldo y Restauración de Base de Datos (Backup/Restore)** en `.zip`, `.sql`, `.json` y `.xlsx` (Solo Admin), **barra de progreso de perfil** (Docente) y acceso rápido a los 7 módulos. |
+| **1. Registro Docente** | `pages/1_Registro_Docente.py` | Perfil docente, resoluciones UNAD, nivel de inglés (MCER) con carga a Drive, **barra visual de progreso del perfil (0%–100%)**, gestión de **Títulos Académicos**, **Diplomados y Cursos MOOC** (con carga directa a Drive o enlace opcional) y **Aportes** (7 categorías, subcategorías, beneficiarios y colaboradores), sincronización de `Resoluciones Docentes.xlsx` (Solo Admin), vista de **ficha en modo Solo Lectura** (Consulta) y descarga de **Ficha PDF individual**. |
 | **2. Panel y PDF** | `pages/2_Panel_y_PDF.py` | Panel gerencial con criterio híbrido (`Estado 'A'`, `Vigentes hoy` por `FECHA TERMINA`, `Histórico`), gráficas Plotly, **Directorio de Docentes**, **Tablero Consolidado de Diplomados y MOOC**, **Módulo de Docentes Pendientes con lista de correos copiables en 1 clic (`;`)**, descarga de **Informe Consolidado PDF** y **Excel institucional multi-hoja (`.xlsx`)**. |
-| **3. Matrículas (2025–2026)** | `pages/3_Matriculas.py` | Carga masiva por lotes (*Batching* de 750 filas) de `ACTAS 2025.xlsx` y `ACTAS 2026.xlsx`, comparativo interanual, distribución por centro, programa, periodo, condición y estrato, **Chat Analítico de Matrículas** (Motor Local + Gemini IA opcional + gráficas inline), explorador paginado SQL (Admin), **PDF** y **Excel multi-hoja (`.xlsx`)**. |
+| **3. Matrículas (2025–2026)** | `pages/3_Matriculas.py` | Carga masiva por lotes (*Batching* de 750 filas) de `ACTAS 2025.xlsx` y `ACTAS 2026.xlsx` (Solo Admin), comparativo interanual, distribución por centro, programa, periodo, condición y estrato, **Chat Analítico de Matrículas** (Motor Local + Gemini IA opcional + gráficas inline), explorador paginado SQL (Admin / Consulta), **PDF** y **Excel multi-hoja (`.xlsx`)**. |
 | **4. Homologaciones** | `pages/4_Homologaciones.py` | Seguimiento de estudios de homologación 2026 (ZCBC), tiempos de respuesta por actor (Líder Homologación, Tutor, Líder Programa), Centro Regional y Tipo (`int`, `egr`, `ext`), sincronización con Supabase y reporte PDF. |
 | **5. Proyección Créditos ECISA** | `pages/5_Proyeccion_Creditos.py` | Comparativo `proy_zon` vs `creditos` 2026 por CEAD y Programa (SNIES), semáforo de cumplimiento, **Chat Analítico de Créditos ECISA** (actualizable por Admin con análisis oficial fijable), **PDF** y **Excel multi-hoja (`.xlsx`)**. |
 | **6. Tablero Aportes Docentes** | `pages/6_Tablero_Aportes.py` | Control integral de aportes únicos (sin doble conteo), cobertura de planta, beneficiarios, titular vs. colaboradores, filtros avanzados por 7 categorías/subcategorías/fechas, descarga de **PDF**, CSV y **Excel multi-hoja (`.xlsx`)**. |
@@ -35,6 +35,12 @@ https://gestion-academica-ecisa-bwmltfkcxtjyflkx7gga4p.streamlit.app/
   - Filtros combinables de pendientes con extracción en 1 clic de correos institucionales separados por `;` para recordatorios masivos.
 - **Exportación Institucional a Excel (`.xlsx`) Multi-Hoja:**
   - Disponible en **Panel Docente**, **Tablero de Aportes**, **Matrículas 2025–2026** y **Créditos ECISA**, con encabezados institucionales UNAD (`#004B87`), autofiltros y hojas separadas de resumen y detalle.
+- **Respaldo y Restauración de Base de Datos (Solo Admin):**
+  - **Backup en memoria (`BytesIO`)** con paginación completa de las 8 tablas de Supabase en 4 formatos: **Paquete Completo `.zip`** (`manifest.json`, `README_RESTAURACION.txt`, `schema.sql`, `backup_datos.sql`, `json/*.json`, `csv/*.csv`), **Script SQL PostgreSQL (`.sql`)**, **JSON Unificado (`.json`)** y **Excel Multi-Hoja (`.xlsx`, modo streaming `write_only`)**, excluyendo siempre credenciales y `secrets.toml`.
+  - **Restauración directa desde `.zip` o `.json`** con vista previa obligatoria, selección de tablas, modo **Fusionar / Actualizar** (recomendado) o **Reemplazo Total** (con orden seguro de llaves foráneas, confirmación escrita `RESTAURAR` y limpieza automática de cachés).
+- **Seguridad y Control de Acceso por 3 Roles + RLS:**
+  - **Row-Level Security (RLS)** habilitado en todas las tablas de Supabase (`src/db/enable_rls.sql`), restringiendo el acceso directo a la clave privada de servidor (`service_role` / `sb_secret_...`).
+  - Separación estricta de permisos entre **Administrador (`admin`)**, **Solo Consulta (`consulta`)** y **Docentes**.
 
 ---
 
@@ -72,6 +78,7 @@ Diseñado para operar dentro del límite de **1 GB de RAM** de Streamlit Communi
 │   │   ├── schema.sql                    # Esquema PostgreSQL completo e idempotente (con RLS)
 │   │   └── enable_rls.sql                # Migración de seguridad para habilitar RLS en BD existente
 │   ├── services/
+│   │   ├── backup_svc.py                 # Backup (ZIP/SQL/JSON/XLSX) y Restauración de Supabase
 │   │   ├── docentes_svc.py               # Docentes, estudios, Diplomados/MOOC, aportes, pendientes
 │   │   ├── drive_svc.py                  # Integración con puente de Google Drive
 │   │   ├── matriculas_svc.py             # Carga por lotes y estadísticas de Matrículas
@@ -83,8 +90,8 @@ Diseñado para operar dentro del límite de **1 GB de RAM** de Streamlit Communi
 │   │   ├── pdf_svc.py                    # Generadores PDF verticales y presentación horizontal
 │   │   └── excel_svc.py                  # Exportadores Excel (.xlsx) institucionales multi-hoja
 │   └── utils/
-│       └── auth.py                       # Autenticación por rol (Admin / Docente) y navegación
-├── app.py                                # Portal Principal
+│       └── auth.py                       # Autenticación por rol (Admin / Solo Consulta / Docente) y navegación
+├── app.py                                # Portal Principal (Diagnóstico, Alertas y Backup/Restore)
 ├── ARQUITECTURA.md                       # Detalle de arquitectura y reglas de rendimiento
 ├── iniciar_aplicacion.bat                # Lanzador rápido en Windows
 └── requirements.txt                      # Dependencias Python
